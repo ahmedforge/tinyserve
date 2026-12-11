@@ -28,6 +28,7 @@ public:
     std::size_t total_blocks() const { return refs_.size(); }
     std::size_t free_blocks() const { return free_.size(); }
     std::size_t used_blocks() const { return total_blocks() - free_blocks(); }
+    bool fits(std::size_t tokens) const { return blocks_for(tokens) <= total_blocks(); }
     const std::vector<std::size_t>& ref_counts() const { return refs_; }
     const std::vector<BlockId>& free_list() const { return free_; }
 

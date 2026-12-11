@@ -25,5 +25,7 @@ struct Request {
 struct Sequence {
     Request request;
     std::vector<Token> generated;
+    std::size_t prefilled = 0;
+    std::uint64_t prompt_hash = 0;
 };
 }  // namespace tinyserve
