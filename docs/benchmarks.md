@@ -1,0 +1,88 @@
+# tinyserve scheduler benchmarks
+
+**The model is simulated.** These runs measure the C++ scheduler in virtual time. HTTP, gateway limits, network delays and host execution time are excluded.
+
+With continuous batching at 10 Poisson requests/s, enabling prefix caching saved **831.9 +/- 176.9 ms** of p95 first-token latency in paired comparisons. At 16 requests/s in bursts, the queue still grew even with caching. Mean p95 time to first token reached **14,719.5 +/- 1,017.4 ms**.
+
+Each value is the mean +/- sample standard deviation across seeds 17, 29 and 43. Each bar shows the mean, scaled to the longest bar in its chart. The second column indicates whether prefix caching is enabled.
+
+## First-token delay and throughput
+
+Poisson arrivals at 10 req/s · p95 time to first token (ms), lower is better
+
+```text
+continuous  off  #############################     1,596.8 +/- 360.5
+continuous  on   ##############                    764.9 +/- 355.0
+static      off  ################################  1,733.6 +/- 341.6
+static      on   #################                 905.6 +/- 344.5
+```
+
+Bursts at 16 req/s · output tokens/s, higher is better
+
+```text
+continuous  off  #############################     836.2 +/- 4.3
+continuous  on   ################################  933.8 +/- 9.0
+static      off  #############################     836.2 +/- 4.3
+static      on   ################################  933.8 +/- 9.0
+```
+
+## Poisson arrivals
+
+| Offered req/s | Batching | Cache | Output tokens/s | p95 TTFT (ms) | p95 end-to-end (ms) | Prefix hits (%) |
+| ---: | :--- | :--- | ---: | ---: | ---: | ---: |
+| 4 | continuous | off | 303.8 +/- 11.8 | 29.8 +/- 0.0 | 334.0 +/- 55.1 | n/a |
+| 4 | continuous | on | 303.8 +/- 11.8 | 18.0 +/- 0.1 | 279.2 +/- 36.8 | 67.9 +/- 3.4 |
+| 4 | static | off | 303.8 +/- 11.8 | 125.7 +/- 20.3 | 257.1 +/- 29.7 | n/a |
+| 4 | static | on | 303.8 +/- 11.8 | 102.1 +/- 14.7 | 224.9 +/- 32.6 | 67.9 +/- 3.4 |
+| 10 | continuous | off | 769.0 +/- 8.5 | 1,596.8 +/- 360.5 | 2,362.2 +/- 294.1 | n/a |
+| 10 | continuous | on | 777.8 +/- 2.4 | 764.9 +/- 355.0 | 1,483.3 +/- 358.8 | 67.3 +/- 1.2 |
+| 10 | static | off | 769.0 +/- 8.5 | 1,733.6 +/- 341.6 | 2,177.7 +/- 351.7 | n/a |
+| 10 | static | on | 777.8 +/- 2.4 | 905.6 +/- 344.5 | 1,345.0 +/- 385.5 | 67.3 +/- 1.2 |
+| 16 | continuous | off | 838.9 +/- 2.6 | 26,415.3 +/- 631.6 | 27,130.4 +/- 596.0 | n/a |
+| 16 | continuous | on | 939.1 +/- 4.0 | 17,510.4 +/- 624.0 | 18,192.3 +/- 565.8 | 67.0 +/- 1.8 |
+| 16 | static | off | 838.9 +/- 2.6 | 26,500.4 +/- 555.7 | 26,959.1 +/- 546.1 | n/a |
+| 16 | static | on | 939.1 +/- 4.0 | 17,585.1 +/- 645.8 | 18,069.8 +/- 633.0 | 67.0 +/- 1.8 |
+
+## Four-request bursts
+
+| Offered req/s | Batching | Cache | Output tokens/s | p95 TTFT (ms) | p95 end-to-end (ms) | Prefix hits (%) |
+| ---: | :--- | :--- | ---: | ---: | ---: | ---: |
+| 4 | continuous | off | 276.7 +/- 40.5 | 237.0 +/- 121.4 | 1,021.2 +/- 143.7 | n/a |
+| 4 | continuous | on | 276.8 +/- 40.5 | 135.7 +/- 150.9 | 834.9 +/- 125.1 | 67.6 +/- 4.4 |
+| 4 | static | off | 276.7 +/- 40.5 | 445.5 +/- 61.3 | 790.5 +/- 118.2 | n/a |
+| 4 | static | on | 276.8 +/- 40.5 | 341.4 +/- 67.4 | 662.8 +/- 90.3 | 67.6 +/- 4.4 |
+| 10 | continuous | off | 702.4 +/- 29.8 | 2,113.9 +/- 352.5 | 2,897.5 +/- 299.9 | n/a |
+| 10 | continuous | on | 710.0 +/- 34.4 | 1,426.8 +/- 430.2 | 2,078.0 +/- 411.3 | 67.1 +/- 0.9 |
+| 10 | static | off | 702.4 +/- 29.8 | 2,178.4 +/- 400.3 | 2,717.6 +/- 305.3 | n/a |
+| 10 | static | on | 710.0 +/- 34.4 | 1,523.2 +/- 408.8 | 1,937.8 +/- 371.0 | 67.1 +/- 0.9 |
+| 16 | continuous | off | 836.2 +/- 4.3 | 23,220.9 +/- 1,543.4 | 23,859.3 +/- 1,534.4 | n/a |
+| 16 | continuous | on | 933.8 +/- 9.0 | 14,719.5 +/- 1,017.4 | 15,318.7 +/- 1,010.9 | 66.9 +/- 2.1 |
+| 16 | static | off | 836.2 +/- 4.3 | 23,190.1 +/- 1,474.6 | 23,718.4 +/- 1,510.6 | n/a |
+| 16 | static | on | 933.8 +/- 9.0 | 14,728.0 +/- 961.2 | 15,243.0 +/- 986.0 | 66.9 +/- 2.1 |
+
+## How to read the results
+
+- TTFT runs from scheduled arrival to the end of the first step emitting a token. End-to-end latency runs to the last such step. Each run uses nearest-rank p95 before averaging.
+- Arrivals span 60 seconds. All queued work drains. Throughput divides completed output tokens by the longer of 60 seconds and time to final completion. An overloaded run can accumulate seconds of delay.
+- The simulator charges 100 microseconds per uncached input token and 1 millisecond per decoded sequence per step. Batching changes when requests join and finish. Its cost scales linearly with batch size, so similar throughput can coexist with different tail latencies.
+- Each configuration starts cold with 256 blocks of 16 tokens, 8 slots and a 512-token step budget. Hit percentage counts reused full prompt blocks divided by all full-block lookups. Disabled caches perform no lookups.
+
+## Reproduce
+
+Run from the repository root with Python 3.12 and the dependencies in `requirements.txt` installed.
+
+```sh
+cmake -S . -B build -DBUILD_TESTING=ON -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+cmake --build build --target tinyserve_bench
+PYTHONPATH=build python scripts/benchmark.py --json build/runs.json
+```
+
+Each of 18 seeded traces is reused for all four configurations. Tenants rotate through alpha, beta and gamma at equal priority. The Poisson process schedules individual requests. Bursts use a Poisson process at one quarter of the offered rate with four simultaneous requests per arrival.
+
+Prompts have 144 ASCII bytes. Each has a 75% chance of starting with the same 128 bytes, followed by a unique 16-byte suffix. Output lengths are sampled uniformly from 32, 64 and 128 tokens.
+
+For a separate wall-clock measurement, start the local gateway with the default development tenants and run the SSE client. Its JSON includes dispatch lag, HTTP status, first-token delay, elapsed time and token counts for each request. Rates are offered loads, so actual request counts vary.
+
+```sh
+python scripts/loadgen.py --pattern bursty --rate 10 --duration 60 --shared-ratio 0.75 --seed 17 --output build/load.json
+```
