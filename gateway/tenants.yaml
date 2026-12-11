@@ -1,0 +1,11 @@
+# Public development keys for the local simulator. Use TINYSERVE_CONFIG for private keys.
+max_queue: 64
+tenants:
+  alpha:
+    api_keys: [local-alpha]
+    requests_per_second: 10
+    tokens_per_minute: 12000
+  beta:
+    api_keys: [local-beta]
+    requests_per_second: 5
+    tokens_per_minute: 6000
