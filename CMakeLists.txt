@@ -18,12 +18,21 @@ elseif(TINYSERVE_TSAN)
 endif()
 
 find_package(Threads REQUIRED)
-add_library(tinyserve STATIC src/block_manager.cpp src/model.cpp src/scheduler.cpp
+add_library(tinyserve STATIC src/block_manager.cpp src/model.cpp src/scheduler.cpp src/engine.cpp
             src/prefix_cache.cpp)
 target_link_libraries(tinyserve PUBLIC Threads::Threads)
 target_include_directories(tinyserve PUBLIC include)
 target_compile_options(tinyserve PRIVATE -Wall -Wextra -Werror)
 set_target_properties(tinyserve PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+option(TINYSERVE_PYTHON "Build the Python extension" ON)
+if(TINYSERVE_PYTHON)
+  find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module)
+  find_package(pybind11 CONFIG REQUIRED)
+  pybind11_add_module(tinyserve_core NO_EXTRAS src/bindings.cpp)
+  target_link_libraries(tinyserve_core PRIVATE tinyserve)
+  target_compile_options(tinyserve_core PRIVATE -Wall -Wextra -Werror)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

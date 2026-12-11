@@ -42,6 +42,19 @@ void Scheduler::admit() {
     }
 }
 
+bool Scheduler::cancel(SequenceId id) {
+    if (!active_.erase(id)) return false;
+    for (auto* queue : {&running_, &waiting_}) {
+        for (auto it = queue->begin(); it != queue->end(); ++it) {
+            if (it->second.request.id != id) continue;
+            if (queue == &running_) (void)pool_.free(id);
+            queue->erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Scheduler::grow(SequenceId id, std::size_t count, StepResult& result) {
     while (pool_.append(id, count) == Result::out_of_memory) {
         if (pool_.evict_lru()) continue;
@@ -70,7 +83,10 @@ bool Scheduler::advance(Sequence& seq, std::size_t allowance, StepResult& result
     std::size_t processed = 0;
     while (processed < allowance && seq.prefilled < prompt) {
         if (config_.prefix_cache && seq.prefilled % size == 0 &&
-            prompt - seq.prefilled >= size && pool_.reuse_prefix(seq)) continue;
+            prompt - seq.prefilled >= size && pool_.reuse_prefix(seq)) {
+            result.cache_hits.push_back(id);
+            continue;
+        }
         const auto count = std::min({prompt - seq.prefilled, allowance - processed,
                                      size - seq.prefilled % size});
         if (!grow(id, count, result)) return false;

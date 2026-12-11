@@ -29,6 +29,7 @@ struct StepResult {
     std::size_t prefill_tokens = 0;
     std::vector<Emission> emissions;
     std::vector<SequenceId> preempted;
+    std::vector<SequenceId> cache_hits;
 };
 
 // Single-threaded. The scheduler exclusively manages the pool's sequence tables.
@@ -40,6 +41,9 @@ public:
     Scheduler& operator=(const Scheduler&) = delete;
 
     [[nodiscard]] Submission submit(Request request);
+    bool cancel(SequenceId id);
+    const auto& running_sequences() const { return running_; }
+    const auto& waiting_sequences() const { return waiting_; }
     [[nodiscard]] StepResult step();
     std::size_t waiting() const { return waiting_.size(); }
     std::size_t running() const { return running_.size(); }
