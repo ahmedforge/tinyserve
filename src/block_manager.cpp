@@ -6,7 +6,7 @@
 
 namespace tinyserve {
 BlockManager::BlockManager(std::size_t total_blocks, std::size_t block_size)
-    : block_size_(block_size), refs_(total_blocks, 0) {
+    : block_size_(block_size), refs_(total_blocks, 0), hashes_(total_blocks) {
     if (block_size == 0) throw std::invalid_argument("block_size must be positive");
     free_.reserve(total_blocks);
     for (auto n = total_blocks; n > 0; --n) free_.push_back(n - 1);
@@ -79,7 +79,12 @@ Result BlockManager::fork(SequenceId parent, SequenceId child) {
 Result BlockManager::free(SequenceId id) {
     const auto it = tables_.find(id);
     if (it == tables_.end()) return Result::not_found;
-    for (auto block : it->second.blocks) release(block);
+    // Last use is simultaneous. Prefer evicting longer prefixes before parents.
+    const auto& blocks = it->second.blocks;
+    for (auto b = blocks.rbegin(); b != blocks.rend(); ++b) {
+        if (hashes_[*b]) touch(*b);
+        release(*b);
+    }
     tables_.erase(it);
     return Result::ok;
 }

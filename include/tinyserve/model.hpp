@@ -8,7 +8,7 @@ namespace tinyserve {
 class Model {
 public:
     virtual ~Model() = default;
-    // Consume the next count prompt tokens and advance sequence.prefilled.
+    // Process prompt tokens, then rebuild context from previously emitted tokens.
     virtual void prefill(Sequence& sequence, std::size_t count) = 0;
     // Append exactly one token to each fully prefilled sequence.
     virtual void decode_step(const std::vector<Sequence*>& batch) = 0;

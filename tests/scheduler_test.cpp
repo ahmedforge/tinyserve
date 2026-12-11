@@ -106,7 +106,7 @@ TEST(Scheduler, NoLossOrDuplicateTerminalsAcrossMixedArrivals) {
     for (auto mode : {BatchMode::continuous, BatchMode::static_batch}) {
         SimulatedModel model;
         BlockManager pool(20, 4);
-        Scheduler scheduler(model, pool, {6, 3, mode});
+        Scheduler scheduler(model, pool, {6, 3, mode, false});
         std::array<std::size_t, total> received{};
         std::set<SequenceId> finished;
         for (std::size_t tick = 0; tick < 2000; ++tick) {
@@ -168,22 +168,22 @@ TEST(Scheduler, ContinuousRefillsVacanciesWhileStaticWaitsForEntireCohort) {
     EXPECT_EQ(fixed.finish_step, (std::array<int, 4>{2, 5, 7, 7}));
 }
 
-TEST(Scheduler, WaitsForCapacityAndReleasesBlocksOnDestruction) {
+TEST(Scheduler, AllocatesOnDemandAndReleasesBlocksOnDestruction) {
     SimulatedModel model;
     BlockManager pool(2, 4);
     {
         Scheduler scheduler(model, pool, {2, 8});
         ASSERT_EQ(scheduler.submit(request(1, 4)), Submission::accepted);
         ASSERT_EQ(scheduler.submit(request(2, 1)), Submission::accepted);
-        EXPECT_EQ(scheduler.step().batch_size, 1u);
+        EXPECT_EQ(scheduler.step().batch_size, 2u);
         EXPECT_EQ(pool.used_blocks(), 2u);
-        EXPECT_EQ(scheduler.waiting(), 1u);
+        EXPECT_EQ(scheduler.waiting(), 0u);
         EXPECT_EQ(scheduler.submit(request(1, 1)), Submission::duplicate_id);
-        for (int i = 0; i < 4; ++i) (void)scheduler.step();
-        EXPECT_EQ(pool.used_blocks(), 0u);
-        EXPECT_EQ(scheduler.step().batch_size, 1u);
+        EXPECT_EQ(scheduler.step().emissions.size(), 2u);
+        EXPECT_EQ(pool.used_blocks(), 1u);
         EXPECT_EQ(scheduler.running(), 1u);
-        EXPECT_NE(pool.table(2), nullptr);
+        EXPECT_NE(pool.table(1), nullptr);
+        EXPECT_EQ(pool.table(2), nullptr);
     }
     EXPECT_EQ(pool.free_blocks(), 2u);
 }

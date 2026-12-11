@@ -18,7 +18,8 @@ elseif(TINYSERVE_TSAN)
 endif()
 
 find_package(Threads REQUIRED)
-add_library(tinyserve STATIC src/block_manager.cpp src/model.cpp src/scheduler.cpp)
+add_library(tinyserve STATIC src/block_manager.cpp src/model.cpp src/scheduler.cpp
+            src/prefix_cache.cpp)
 target_link_libraries(tinyserve PUBLIC Threads::Threads)
 target_include_directories(tinyserve PUBLIC include)
 target_compile_options(tinyserve PRIVATE -Wall -Wextra -Werror)
@@ -34,7 +35,7 @@ if(BUILD_TESTING)
     DOWNLOAD_NAME googletest-1.14.0.tar.gz
     URL_HASH SHA256=8ad598c73ad796e0d8280b082cebd82a630d73e73cd3c70057938a6501bba5d7)
   FetchContent_MakeAvailable(googletest)
-  foreach(suite IN ITEMS block_manager scheduler)
+  foreach(suite IN ITEMS block_manager scheduler preemption)
     add_executable(${suite}_test tests/${suite}_test.cpp)
     target_link_libraries(${suite}_test PRIVATE tinyserve GTest::gtest_main)
     target_compile_options(${suite}_test PRIVATE -Wall -Wextra -Werror)

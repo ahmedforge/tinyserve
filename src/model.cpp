@@ -1,5 +1,6 @@
 #include "tinyserve/model.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <thread>
 
@@ -30,11 +31,15 @@ void SimulatedModel::charge(std::chrono::microseconds unit, std::size_t count) {
 }
 
 void SimulatedModel::prefill(Sequence& sequence, std::size_t count) {
-    const auto end = sequence.prefilled + count;
+    const auto prompt_count = std::min(count, sequence.request.prompt.size() - sequence.prefilled);
+    const auto end = sequence.prefilled + prompt_count;
     while (sequence.prefilled < end) {
         const auto token = sequence.request.prompt[sequence.prefilled++];
         sequence.prompt_hash = mix(sequence.prompt_hash ^ token);
     }
+    // The simulator's decode key uses only the prompt and output position.
+    // Replaying output rebuilds KV occupancy and costs time without resampling.
+    sequence.replay_remaining -= count - prompt_count;
     charge(config_.prefill_per_token, count);
 }
 

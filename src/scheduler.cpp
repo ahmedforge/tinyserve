@@ -1,6 +1,7 @@
 #include "tinyserve/scheduler.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -36,11 +37,60 @@ void Scheduler::admit() {
     while (running_.size() < limit && !waiting_.empty()) {
         auto next = waiting_.begin();
         const auto& request = next->second.request;
-        // Reserve the entire sequence so every admitted request can finish.
-        const auto tokens = request.prompt.size() + request.sampling.max_new_tokens;
-        if (pool_.allocate(request.id, tokens) != Result::ok) break;
+        if (pool_.allocate(request.id, 0) != Result::ok) break;
         running_.insert(waiting_.extract(next));
     }
+}
+
+bool Scheduler::grow(SequenceId id, std::size_t count, StepResult& result) {
+    while (pool_.append(id, count) == Result::out_of_memory) {
+        if (pool_.evict_lru()) continue;
+        // The last entry is the youngest in the lowest priority class.
+        auto victim = running_.extract(std::prev(running_.end()));
+        auto& seq = victim.mapped();
+        const auto victim_id = seq.request.id;
+        (void)pool_.free(victim_id);
+        seq.prefilled = 0;
+        seq.prompt_hash = 0;
+        seq.replay_remaining = seq.generated.size();
+        auto front = waiting_.lower_bound(victim.key());
+        waiting_.insert(front, std::move(victim));
+        result.preempted.push_back(victim_id);
+        ++preemptions_;
+        if (victim_id == id) return false;
+    }
+    return true;
+}
+
+bool Scheduler::advance(Sequence& seq, std::size_t allowance, StepResult& result,
+                        std::vector<Sequence*>& decode) {
+    const auto id = seq.request.id;
+    const auto size = pool_.block_size();
+    const auto prompt = seq.request.prompt.size();
+    std::size_t processed = 0;
+    while (processed < allowance && seq.prefilled < prompt) {
+        if (config_.prefix_cache && seq.prefilled % size == 0 &&
+            prompt - seq.prefilled >= size && pool_.reuse_prefix(seq)) continue;
+        const auto count = std::min({prompt - seq.prefilled, allowance - processed,
+                                     size - seq.prefilled % size});
+        if (!grow(id, count, result)) return false;
+        model_.prefill(seq, count);
+        processed += count;
+        result.prefill_tokens += count;
+        if (config_.prefix_cache && seq.prefilled % size == 0) pool_.cache_prefix(seq);
+    }
+    if (processed < allowance && seq.replay_remaining) {
+        const auto count = std::min(allowance - processed, seq.replay_remaining);
+        if (!grow(id, count, result)) return false;
+        model_.prefill(seq, count);
+        result.prefill_tokens += count;
+        processed += count;
+    }
+    if (!processed) {
+        if (!grow(id, 1, result)) return false;
+        decode.push_back(&seq);
+    }
+    return true;
 }
 
 StepResult Scheduler::step() {
@@ -48,22 +98,13 @@ StepResult Scheduler::step() {
     StepResult result;
     result.batch_size = running_.size();
     std::vector<Sequence*> decode;
-    auto budget = config_.max_batched_tokens;
-    auto remaining = running_.size();
-    for (auto& item : running_) {
-        auto& seq = item.second;
-        --remaining;
-        const auto pending = seq.request.prompt.size() - seq.prefilled;
-        if (pending) {
-            // Leave at least one token for each later member of the batch.
-            const auto count = std::min(pending, budget - remaining);
-            model_.prefill(seq, count);
-            result.prefill_tokens += count;
-            budget -= count;
-        } else {
-            decode.push_back(&seq);
-            --budget;
-        }
+    std::size_t visited = 0;
+    for (auto it = running_.begin(); it != running_.end(); ++it) {
+        // Victims are always at or after this iterator. Earlier decode pointers
+        // remain valid, and a self-preemption ends the pass immediately.
+        const auto remaining = running_.size() - ++visited;
+        const auto budget = config_.max_batched_tokens - result.prefill_tokens - decode.size();
+        if (!advance(it->second, budget - remaining, result, decode)) break;
     }
     if (decode.empty()) return result;
     model_.decode_step(decode);

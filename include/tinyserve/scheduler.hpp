@@ -15,6 +15,7 @@ struct SchedulerConfig {
     std::size_t max_batch_size = 8;
     std::size_t max_batched_tokens = 512;
     BatchMode mode = BatchMode::continuous;
+    bool prefix_cache = true;
 };
 
 struct Emission {
@@ -27,6 +28,7 @@ struct StepResult {
     std::size_t batch_size = 0;
     std::size_t prefill_tokens = 0;
     std::vector<Emission> emissions;
+    std::vector<SequenceId> preempted;
 };
 
 // Single-threaded. The scheduler exclusively manages the pool's sequence tables.
@@ -42,9 +44,14 @@ public:
     std::size_t waiting() const { return waiting_.size(); }
     std::size_t running() const { return running_.size(); }
     bool empty() const { return active_.empty(); }
+    std::uint64_t preemptions() const { return preemptions_; }
+    const CacheStats& cache_stats() const { return pool_.cache_stats(); }
 
 private:
     void admit();
+    bool grow(SequenceId id, std::size_t count, StepResult& result);
+    bool advance(Sequence& seq, std::size_t allowance, StepResult& result,
+                 std::vector<Sequence*>& decode);
     // Equivalent keys retain insertion order, giving FCFS within a priority.
     using Queue = std::multimap<int, Sequence, std::greater<int>>;
     Model& model_;
@@ -53,5 +60,6 @@ private:
     Queue waiting_;
     Queue running_;
     std::unordered_set<SequenceId> active_;
+    std::uint64_t preemptions_ = 0;
 };
 }  // namespace tinyserve

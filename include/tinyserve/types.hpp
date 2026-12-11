@@ -27,5 +27,6 @@ struct Sequence {
     std::vector<Token> generated;
     std::size_t prefilled = 0;
     std::uint64_t prompt_hash = 0;
+    std::size_t replay_remaining = 0;
 };
 }  // namespace tinyserve
