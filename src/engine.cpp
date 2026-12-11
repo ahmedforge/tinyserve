@@ -99,6 +99,11 @@ void Engine::shutdown() {
     });
 }
 
+void Engine::set_mode(BatchMode mode) {
+    std::lock_guard lock(mutex_);
+    scheduler_.set_mode(mode);
+}
+
 Stats Engine::read_stats() const {
     return {step_, scheduler_.preemptions(), scheduler_.cache_stats(), scheduler_.running(),
             scheduler_.waiting() + pending_.size(), pool_.total_blocks(), pool_.free_blocks()};
@@ -111,7 +116,7 @@ Stats Engine::stats() const {
 
 Snapshot Engine::snapshot(std::size_t limit) const {
     std::lock_guard lock(mutex_);
-    Snapshot view{read_stats(), {}, {}, {}, recent_};
+    Snapshot view{read_stats(), scheduler_.config(), {}, {}, {}, recent_};
     view.blocks.reserve(pool_.total_blocks());
     for (BlockId i = 0; i < pool_.total_blocks(); ++i)
         view.blocks.push_back({pool_.ref_counts()[i], pool_.cached_hashes()[i], {}, {}});
@@ -120,7 +125,8 @@ Snapshot Engine::snapshot(std::size_t limit) const {
         const auto& r = seq.request;
         const bool prefill = seq.prefilled < r.prompt.size() || seq.replay_remaining;
         view.running.push_back({r.id, r.tenant, r.priority, prefill ? "prefill" : "decode",
-                                seq.generated.size(), r.sampling.max_new_tokens});
+                                seq.generated.size(), r.sampling.max_new_tokens,
+                                seq.prefilled, r.prompt.size()});
         for (auto id : pool_.table(r.id)->blocks) {
             auto& block = view.blocks[id];
             if (!block.owner) {

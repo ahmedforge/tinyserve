@@ -4,8 +4,12 @@ tenants:
   alpha:
     api_keys: [local-alpha]
     requests_per_second: 10
-    tokens_per_minute: 12000
+    tokens_per_minute: 90000
   beta:
     api_keys: [local-beta]
     requests_per_second: 5
-    tokens_per_minute: 6000
+    tokens_per_minute: 60000
+  gamma:
+    api_keys: [local-gamma]
+    requests_per_second: 4
+    tokens_per_minute: 45000

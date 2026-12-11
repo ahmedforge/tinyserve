@@ -29,6 +29,7 @@ struct Slot {
     const char* phase;
     std::size_t generated;
     std::size_t target;
+    std::size_t prefilled = 0, prompt_size = 0;
 };
 
 struct Stats {
@@ -39,6 +40,7 @@ struct Stats {
 
 struct Snapshot {
     Stats stats;
+    SchedulerConfig config;
     std::vector<BlockView> blocks;
     std::vector<Slot> running, waiting;
     std::deque<Event> events;
@@ -51,6 +53,7 @@ public:
     ~Engine();
     SequenceId submit(Request request);
     bool cancel(SequenceId id);
+    void set_mode(BatchMode mode);
     std::optional<Event> poll(std::chrono::milliseconds timeout);
     Stats stats() const;
     Snapshot snapshot(std::size_t limit) const;

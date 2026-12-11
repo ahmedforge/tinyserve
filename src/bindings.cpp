@@ -29,7 +29,8 @@ py::list slots(const std::vector<Slot>& rows) {
     for (const auto& row : rows)
         result.append(py::dict("id"_a=row.id, "tenant"_a=row.tenant, "priority"_a=row.priority,
                                "phase"_a=row.phase, "generated"_a=row.generated,
-                               "target"_a=row.target));
+                               "target"_a=row.target, "prefilled"_a=row.prefilled,
+                               "prompt_size"_a=row.prompt_size));
     return result;
 }
 
@@ -50,6 +51,8 @@ py::dict snapshot_dict(const Engine& engine, std::size_t limit) {
     }
     for (const auto& e : view.events) events.append(event_dict(e));
     return py::dict("step"_a=view.stats.step, "stats"_a=stats_dict(view.stats),
+                    "mode"_a=(view.config.mode == BatchMode::continuous ? "continuous" : "static"),
+                    "max_batch_size"_a=view.config.max_batch_size,
                     "blocks"_a=blocks, "running"_a=slots(view.running),
                     "waiting"_a=py::dict("length"_a=view.stats.waiting,
                                          "items"_a=slots(view.waiting)), "events"_a=events);
@@ -74,6 +77,11 @@ PYBIND11_MODULE(tinyserve_core, m) {
             return engine.submit({0, std::move(tenant), priority, std::move(prompt), {seed, target}});
         }, "prompt"_a, "max_new_tokens"_a=16, "tenant"_a="default", "priority"_a=0, "seed"_a=0)
         .def("cancel", &Engine::cancel, "id"_a, py::call_guard<py::gil_scoped_release>())
+        .def("set_mode", [](Engine& engine, const std::string& mode) {
+            if (mode != "continuous" && mode != "static")
+                throw py::value_error("mode must be continuous or static");
+            engine.set_mode(mode == "static" ? BatchMode::static_batch : BatchMode::continuous);
+        })
         .def("poll", [](Engine& engine, int timeout) -> py::object {
             std::optional<Event> event;
             {

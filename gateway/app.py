@@ -16,6 +16,7 @@ from tinyserve_core import Engine
 
 from .limits import load_config
 from .metrics import Metrics, RequestTiming
+from .dashboard import Dashboard, mount_dashboard
 
 
 class Completion(BaseModel):
@@ -32,6 +33,8 @@ class Gateway:
         self.max_queue, self.keys, self.budgets = load_config(path, clock)
         self.engine = engine_factory()
         self.metrics = Metrics(self.engine, clock)
+        self.dashboard = Dashboard(self, clock)
+        self.metrics.on_reject = self.dashboard.reject
         self.channels = {}
         self.closing = False
         self.pump = asyncio.create_task(self.dispatch())
@@ -53,7 +56,7 @@ class Gateway:
                     if channel is not None:
                         queue, timing = channel
                         if event["type"] == "token":
-                            timing.token()
+                            self.dashboard.token(*timing.token())
                         queue.put_nowait(event)
         finally:
             for queue, _ in self.channels.values():
@@ -61,6 +64,7 @@ class Gateway:
 
     async def close(self):
         self.closing = True
+        await self.dashboard.stop()
         await asyncio.to_thread(self.engine.shutdown)
         await self.pump
 
@@ -103,6 +107,7 @@ class Gateway:
             self.metrics.reject(tenant, "unavailable")
             raise HTTPException(503, "Engine unavailable") from exc
         self.channels[request_id] = asyncio.Queue(), timing
+        self.dashboard.admit(tenant, cost)
         return CompletionResponse(self, request_id, len(prompt), body.stream, tenant)
 
 
@@ -200,6 +205,7 @@ def create_app(config_path=None, *, clock=time.monotonic, engine_factory=Engine)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.gateway = None
+    mount_dashboard(app)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):

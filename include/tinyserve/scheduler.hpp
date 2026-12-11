@@ -42,6 +42,8 @@ public:
 
     [[nodiscard]] Submission submit(Request request);
     bool cancel(SequenceId id);
+    void set_mode(BatchMode mode) { config_.mode = mode; }
+    const SchedulerConfig& config() const { return config_; }
     const auto& running_sequences() const { return running_; }
     const auto& waiting_sequences() const { return waiting_; }
     [[nodiscard]] StepResult step();

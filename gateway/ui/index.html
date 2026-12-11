@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tinyserve / Inference console</title>
+<link rel="stylesheet" href="/ui/assets/console.css">
+<script defer src="/ui/assets/console.js"></script>
+</head>
+<body>
+<header>
+  <svg width="34" height="26" viewBox="0 0 34 26" fill="none" aria-hidden="true"><path d="M0 18H6V7H12V18H18V3H24V18H34" stroke="currentColor" stroke-width="3"/></svg>
+  <h1>tinyserve</h1><span class="subtitle">Inference console</span>
+  <span id="status" class="push">Connecting</span><span class="step">Step <b id="step">000000</b></span>
+</header>
+<nav aria-label="Simulation controls">
+  <button class="solid" id="demo" disabled>Start demo</button>
+  <label for="rate">Arrival rate</label><input type="range" min="1" max="30" value="5" id="rate">
+  <output id="rateValue" for="rate">5 req/s</output>
+  <span class="push">Batching</span><div class="switch"><button aria-pressed="true" id="continuous">Continuous</button><button aria-pressed="false" id="static">Static</button></div>
+  <label for="key">API key</label><input type="password" value="local-alpha" id="key" autocomplete="off" spellcheck="false">
+</nav>
+<div id="error" role="alert" hidden></div>
+<main>
+  <section id="memory">
+    <h2><i>01</i> KV-cache block map <b class="push" id="used">—</b></h2>
+    <div id="plot"><canvas id="map" aria-label="KV blocks by hexadecimal address"></canvas><div id="tip" hidden></div></div>
+    <div class="legend"><span><em></em>Free <b id="free">—</b></span><span><em class="owned"></em>Owned <b id="owned">—</b></span><span><em class="shared"></em>Shared <b id="shared">—</b></span><span class="push" id="inspect">Hover to inspect</span></div>
+  </section>
+  <section id="batch">
+    <h2><i>02</i> Batch lanes <b class="push" id="running">—</b></h2>
+    <div class="lane labels"><span>Seq</span><span>Tenant</span><span>Pri</span><span>Prefill / Decode</span><span>Tokens</span></div>
+    <div id="lanes"></div>
+    <div class="legend"><span><em class="prefill"></em>Prefill</span><span><em class="owned"></em>Decode</span><span class="push" id="preempt">0 preemptions</span></div>
+  </section>
+  <section id="signals" aria-label="Last 60 seconds">
+    <div><h3>TTFT <small>p50 / p95</small><b id="ttft"></b></h3><canvas></canvas></div>
+    <div><h3>Throughput <b id="tps"></b></h3><canvas></canvas></div>
+    <div><h3>KV utilization <b id="kv"></b></h3><canvas></canvas></div>
+    <div><h3>Prefix hits <b id="hits"></b></h3><canvas></canvas></div>
+  </section>
+  <section id="queue">
+    <h2><i>03</i> Queue &amp; tenants <b class="push" id="waiting">—</b></h2>
+    <table><thead><tr><th>Tenant</th><th>Req/s</th><th>Tokens/min</th><th>429</th><th>Pos</th></tr></thead><tbody id="tenants"></tbody></table>
+    <div id="pending">No requests waiting</div>
+  </section>
+  <section id="events">
+    <h2><i>04</i> Event log <button id="pause" class="push">Pause</button></h2>
+    <div id="log" tabindex="0">Waiting for engine events…</div>
+  </section>
+  <section id="play">
+    <h2><i>05</i> Playground <small class="push">Simulated model</small></h2>
+    <form>
+      <textarea aria-label="Prompt" id="prompt" required placeholder="Enter a prompt to stream tokens…" rows="2"></textarea>
+      <div class="row"><label for="priority">Priority</label><select id="priority"><option value="0">Low</option><option value="1" selected>Normal</option><option value="2">High</option></select>
+      <label><input type="checkbox" id="prefix"> Shared prefix</label><button id="send" class="solid push" disabled>Send ↵</button></div>
+    </form>
+    <div class="row outputlabel">Output <b class="push" id="latency">TTFT — &nbsp; · &nbsp; — tok/s</b></div>
+    <pre id="output" tabindex="0" aria-label="Streamed output"></pre>
+  </section>
+</main>
+<footer><span>tinyserve / simulated inference</span><span class="push">5 Hz feed &nbsp; / &nbsp; 60 s history</span></footer>
+</body>
+</html>

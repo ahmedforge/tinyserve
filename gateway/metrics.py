@@ -29,6 +29,7 @@ class EngineCollector:
 class Metrics:
     def __init__(self, engine, clock):
         self.clock = clock
+        self.on_reject = None
         self.registry = CollectorRegistry()
         self.registry.register(EngineCollector(engine))
         buckets = (.0001, .00025, .0005, .001, .0025, .005, .01, .025, .05, .1,
@@ -45,6 +46,8 @@ class Metrics:
 
     def reject(self, tenant, reason):
         self.rejections.labels(tenant or "unauthenticated", reason).inc()
+        if self.on_reject:
+            self.on_reject(tenant, reason)
 
     def render(self):
         return generate_latest(self.registry)
@@ -58,11 +61,13 @@ class RequestTiming:
 
     def token(self):
         now = self.metrics.clock()
+        first = self.previous is None
         if self.previous is None:
             self.metrics.ttft.observe(now - self.start)
         else:
             self.metrics.inter_token.observe(now - self.previous)
         self.previous = now
+        return now, now - self.start if first else None
 
     def complete(self):
         self.metrics.e2e.observe(self.metrics.clock() - self.start)
