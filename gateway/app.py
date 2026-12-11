@@ -6,12 +6,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from prometheus_client import CONTENT_TYPE_LATEST
 from pydantic import BaseModel, ConfigDict, Field
 
 from tinyserve_core import Engine
 
 from .limits import load_config
+from .metrics import Metrics, RequestTiming
 
 
 class Completion(BaseModel):
@@ -27,6 +31,7 @@ class Gateway:
     def __init__(self, path, clock, engine_factory):
         self.max_queue, self.keys, self.budgets = load_config(path, clock)
         self.engine = engine_factory()
+        self.metrics = Metrics(self.engine, clock)
         self.channels = {}
         self.closing = False
         self.pump = asyncio.create_task(self.dispatch())
@@ -44,11 +49,14 @@ class Gateway:
                     event = first if index == 0 else self.engine.poll()
                     if event is None:
                         break
-                    queue = self.channels.get(event["id"])
-                    if queue is not None:
+                    channel = self.channels.get(event["id"])
+                    if channel is not None:
+                        queue, timing = channel
+                        if event["type"] == "token":
+                            timing.token()
                         queue.put_nowait(event)
         finally:
-            for queue in self.channels.values():
+            for queue, _ in self.channels.values():
                 queue.put_nowait({"type": "unavailable"})
 
     async def close(self):
@@ -56,15 +64,20 @@ class Gateway:
         await asyncio.to_thread(self.engine.shutdown)
         await self.pump
 
-    def start(self, headers, body):
+    def tenant_for(self, headers):
         scheme, _, bearer = headers.get("authorization", "").partition(" ")
         key = headers.get("x-api-key")
         if scheme.lower() == "bearer":
             key = bearer if key in (None, bearer) else None
-        tenant = self.keys.get(key)
+        return self.keys.get(key)
+
+    def start(self, headers, body):
+        tenant = self.tenant_for(headers)
         if tenant is None:
+            self.metrics.reject(None, "invalid_api_key")
             raise HTTPException(401, "Invalid API key", headers={"WWW-Authenticate": "Bearer"})
         if not self.ready or self.engine.stats()["waiting"] >= self.max_queue:
+            self.metrics.reject(tenant, "queue_full" if self.ready else "unavailable")
             raise HTTPException(503, "Engine unavailable or queue full")
 
         # One simulated input token per UTF-8 byte. Reserve the entire output
@@ -73,29 +86,35 @@ class Gateway:
         cost = len(prompt) + body.max_tokens
         budget = self.budgets[tenant]
         if cost > budget.tpm:
+            self.metrics.reject(tenant, "token_capacity")
             raise HTTPException(422, "Request exceeds the tenant's token bucket capacity")
         denied = budget.reserve(cost)
         if denied:
             reason, delay = denied
+            self.metrics.reject(tenant, reason)
             raise HTTPException(429, reason, headers={"Retry-After": str(delay)})
 
         # No await between submission and registration: dispatch cannot race us.
+        timing = RequestTiming(self.metrics)
         try:
             request_id = self.engine.submit(prompt, body.max_tokens, tenant,
                                             body.priority, body.seed)
         except RuntimeError as exc:
+            self.metrics.reject(tenant, "unavailable")
             raise HTTPException(503, "Engine unavailable") from exc
-        self.channels[request_id] = asyncio.Queue()
-        return CompletionResponse(self, request_id, len(prompt), body.stream)
+        self.channels[request_id] = asyncio.Queue(), timing
+        return CompletionResponse(self, request_id, len(prompt), body.stream, tenant)
 
 
 class CompletionResponse(StreamingResponse):
-    def __init__(self, gateway, request_id, prompt_tokens, stream):
+    def __init__(self, gateway, request_id, prompt_tokens, stream, tenant):
         self.gateway = gateway
         self.request_id = request_id
         self.prompt_tokens = prompt_tokens
         self.stream = stream
-        self.queue = gateway.channels[request_id]
+        self.tenant = tenant
+        self.finished = False
+        self.queue, self.timing = gateway.channels[request_id]
         super().__init__(self.frames(), media_type="text/event-stream",
                          headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -122,14 +141,20 @@ class CompletionResponse(StreamingResponse):
         # Wait for acceptance before sending HTTP 200 or any SSE headers.
         self.first = await self.queue.get()
         if self.first["type"] == "rejected":
+            self.gateway.metrics.reject(self.tenant, "engine_capacity")
             response = JSONResponse({"detail": "Request exceeds engine capacity"}, 422)
         elif self.first["type"] != "token":
+            self.gateway.metrics.reject(self.tenant, "unavailable")
             response = JSONResponse({"detail": "Engine unavailable"}, 503)
         elif self.stream:
-            return await self.stream_response(send)
+            await self.stream_response(send)
+            if self.finished:
+                self.timing.complete()
+            return
         else:
             parts = [text async for text in self.tokens()]
             if not self.finished:
+                self.gateway.metrics.reject(self.tenant, "unavailable")
                 response = JSONResponse({"detail": "Engine stopped"}, 503)
             else:
                 data = self.payload("".join(parts), "length")
@@ -138,6 +163,8 @@ class CompletionResponse(StreamingResponse):
                                  "total_tokens": self.prompt_tokens + len(parts)}
                 response = JSONResponse(data)
         await response(scope, receive, send)
+        if self.finished:
+            self.timing.complete()
 
     async def __call__(self, scope, receive, send):
         # A single disconnect listener covers non-streaming requests, time in
@@ -173,6 +200,20 @@ def create_app(config_path=None, *, clock=time.monotonic, engine_factory=Engine)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.gateway = None
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        gateway = app.state.gateway
+        if gateway is not None and request.scope["route"].path == "/v1/completions":
+            gateway.metrics.reject(gateway.tenant_for(request.headers), "invalid_request")
+        return await request_validation_exception_handler(request, exc)
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics():
+        gateway = app.state.gateway
+        if gateway is None:
+            raise HTTPException(503, "Engine unavailable")
+        return Response(gateway.metrics.render(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
     @app.get("/health/live")
     async def live():
