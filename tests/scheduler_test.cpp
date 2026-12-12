@@ -127,7 +127,9 @@ TEST(Scheduler, NoLossOrDuplicateTerminalsAcrossMixedArrivals) {
                 EXPECT_EQ(finished.count(event.id), 0u);
                 ++received[event.id];
                 EXPECT_EQ(event.finished, received[event.id] == event.id % 7 + 1);
-                if (event.finished) EXPECT_TRUE(finished.insert(event.id).second);
+                if (event.finished) {
+                    EXPECT_TRUE(finished.insert(event.id).second);
+                }
             }
         }
         EXPECT_EQ(finished.size(), total);

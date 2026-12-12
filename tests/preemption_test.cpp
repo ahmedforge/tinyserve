@@ -202,7 +202,9 @@ TEST(Preemption, RecomputePreservesEveryEmittedTokenUnderPressure) {
             for (const auto& event : step.emissions) {
                 EXPECT_EQ(terminal.count(event.id), 0u);
                 outputs[event.id].push_back(event.token);
-                if (event.finished) EXPECT_TRUE(terminal.insert(event.id).second);
+                if (event.finished) {
+                    EXPECT_TRUE(terminal.insert(event.id).second);
+                }
             }
             check_ownership(pool, {1, 2, 3});
         }
