@@ -1,0 +1,82 @@
+name: CI
+
+"on": [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Release
+            build_type: Release
+            sanitize: "OFF"
+          - name: ASan/UBSan
+            build_type: Debug
+            sanitize: "ON"
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CXX: g++
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - uses: actions/cache@v5
+        with:
+          path: .ccache
+          key: cxx-${{ runner.os }}-${{ matrix.build_type }}-${{ hashFiles('CMakeLists.txt', '**/*.cpp', '**/*.hpp', 'requirements.txt') }}
+          restore-keys: |
+            cxx-${{ runner.os }}-${{ matrix.build_type }}-
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache
+          python -m pip install -r requirements.txt
+      - name: Configure
+        run: |
+          cmake -S . -B build -DBUILD_TESTING=ON \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DTINYSERVE_ASAN_UBSAN=${{ matrix.sanitize }} \
+            -DPython_EXECUTABLE="$(command -v python)" \
+            -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure
+      - name: Run Python tests
+        env:
+          PYTHONPATH: build
+        run: |
+          if [[ "${{ matrix.sanitize }}" == "ON" ]]; then
+            # Load sanitizers before Python imports the C++ extensions.
+            export LD_PRELOAD="$(g++ -print-file-name=libasan.so):$(g++ -print-file-name=libstdc++.so.6)"
+            # Keep leak checks in CTest, excluding interpreter allocations here.
+            export ASAN_OPTIONS=detect_leaks=0
+          fi
+          python -m pytest -q tests
+      - name: Check the dashboard and monitoring stack in Compose
+        if: matrix.sanitize == 'OFF'
+        run: |
+          trap 'docker compose down' EXIT
+          docker compose up --build --wait --wait-timeout 120
+          curl -fsS http://127.0.0.1:8000/ui -o /dev/null
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 2 \
+            http://127.0.0.1:3000/api/dashboards/uid/tinyserve-inference -o /dev/null
+          for attempt in {1..10}; do
+            if curl -fsSG --data-urlencode 'query=up{job="tinyserve"}' http://127.0.0.1:9090/api/v1/query \
+                | jq -e '.data.result[0].value[1] == "1"'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
