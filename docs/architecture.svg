@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 550" width="1080" height="550" role="img" aria-labelledby="title desc">
+  <title id="title">tinyserve request and telemetry paths</title>
+  <desc id="desc">FastAPI checks each request before submitting it to a C++ engine thread through pybind11. Polled events return to the client as JSON or a stream. Snapshots feed the browser. Prometheus scrapes metrics for Grafana.</desc>
+  <defs>
+    <marker id="head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0L8 4 0 8Z" fill="#b6f46b"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #edf1ec; font-size: 20px; font-weight: 600 }
+      .meta, .code { font-family: Consolas, 'Liberation Mono', monospace; font-weight: 400; fill: #b6f46b }
+      .meta { font-size: 15px; letter-spacing: 1.4px }
+      .code { font-size: 16px }
+      .note { font-size: 17px; fill: #bcc5bd; font-weight: 400 }
+      .box { fill: #141815; stroke: #414b43 }
+      .wire { fill: none; stroke: #b6f46b; stroke-width: 2; marker-end: url(#head) }
+      .rule { fill: none; stroke: #384339 }
+    </style>
+  </defs>
+  <rect width="1080" height="550" fill="#0b0d0c"/>
+  <g class="box">
+    <rect x="26" y="24" width="500" height="54"/>
+    <rect x="542" y="24" width="238" height="54"/>
+    <rect x="796" y="24" width="258" height="54"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="276" y="58">API client</text>
+    <text x="661" y="58">Live dashboard</text>
+    <text x="925" y="58" style="font-size:18px">Prometheus → Grafana</text>
+  </g>
+  <rect class="box" x="26" y="146" width="1028" height="118"/>
+  <rect x="26" y="146" width="4" height="118" fill="#b6f46b"/>
+  <path class="wire" d="M52 78V145"/>
+  <path class="wire" d="M327 146V79"/>
+  <path class="wire" d="M567 146V79"/>
+  <path class="wire" d="M823 146V79"/>
+  <text class="code" x="66" y="118">POST /v1/completions</text>
+  <text class="code" x="341" y="118">JSON or SSE</text>
+  <text class="code" x="581" y="118">/ui/stream</text>
+  <text class="code" x="837" y="118">/metrics</text>
+  <text class="meta" x="50" y="175">01   FASTAPI GATEWAY</text>
+  <text class="meta" x="1030" y="175" text-anchor="end">PYTHON 3.12</text>
+  <path class="rule" d="M302 194V246 M542 194V246 M796 194V246"/>
+  <text x="50" y="211">Admission</text>
+  <text x="326" y="211">Event dispatch</text>
+  <text x="566" y="211">Snapshots</text>
+  <text x="820" y="211">Metrics</text>
+  <text class="note" x="50" y="238">Key, queue, tenant limits</text>
+  <text class="note" x="326" y="238">Route by request ID</text>
+  <text class="note" x="566" y="238">5 updates per second</text>
+  <text class="note" x="820" y="238">Scraped every 5 s</text>
+  <path class="rule" stroke-dasharray="4 5" d="M26 321H1054"/>
+  <path class="wire" d="M52 264V360"/>
+  <path class="wire" d="M327 361V265"/>
+  <path class="wire" d="M567 361V265"/>
+  <path class="wire" d="M823 361V265"/>
+  <text class="code" x="66" y="302">submit() / cancel()</text>
+  <text class="code" x="341" y="302">poll()</text>
+  <text class="code" x="581" y="302">snapshot()</text>
+  <text class="code" x="837" y="302">stats()</text>
+  <text class="note" x="66" y="345">pybind11 / tinyserve_core</text>
+  <rect class="box" x="26" y="361" width="1028" height="163"/>
+  <rect x="26" y="361" width="4" height="163" fill="#b6f46b"/>
+  <text class="meta" x="50" y="392">02   ENGINE THREAD</text>
+  <text class="meta" x="1030" y="392" text-anchor="end">C++17</text>
+  <path class="rule" d="M372 413V502 M713 413V502"/>
+  <text x="50" y="432">Scheduler</text>
+  <text x="396" y="432">Block manager</text>
+  <text x="737" y="432">Simulated model</text>
+  <text class="note" x="50" y="464">Priority queue and batching</text>
+  <text class="note" x="50" y="490">8 slots · 512 tokens per step</text>
+  <text class="note" x="396" y="464">Paged KV cache and prefix reuse</text>
+  <text class="note" x="396" y="490">256 blocks · 16 tokens per block</text>
+  <text class="note" x="737" y="464">Prefill and decode</text>
+  <text class="note" x="737" y="490">Deterministic token stream</text>
+</svg>

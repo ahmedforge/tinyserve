@@ -1,6 +1,24 @@
 # tinyserve
 
-tinyserve is a single-node LLM inference **simulator** for studying how scheduling and cache decisions affect request latency. A C++17 engine generates deterministic tokens, a Python gateway streams them, and a live dashboard shows which requests own memory and which are waiting. Run the same workload with different batching policies to see where time goes. The model uses no weights or GPU.
+[![Linux build, tests and sanitizers](https://github.com/ahmedforge/tinyserve/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ahmedforge/tinyserve/actions/workflows/ci.yml)
+**C++17 · Python 3.12 · FastAPI · pybind11**
+
+tinyserve is a **single-node LLM inference simulator**. It lets you watch a request wait for a batch slot, reuse a cached prompt, and stream tokens back to a client. A C++ scheduler manages paged key/value (KV) memory while a FastAPI gateway handles multiple tenants. The model generates deterministic tokens, so you can compare scheduling policies without a GPU or model weights.
+
+[Quickstart](#quickstart) · [Architecture](#architecture) · [Batching](#continuous-vs-static-batching) · [API](#stream-a-request) · [Benchmarks](#benchmark-summary) · [Build and test](#build-and-test-on-linux)
+
+![Live tinyserve console with all eight batch slots occupied, seven requests queued, and 190 of 256 KV blocks in use](docs/dashboard.jpg)
+
+*Eight requests are running and seven are waiting. When a lane frees up, the scheduler can refill it on the next step.*
+
+<details>
+<summary>Watch 7.5 seconds of continuous batching</summary>
+
+![Live demo showing lanes refilling as sequences finish and KV blocks change ownership](docs/batching.gif)
+
+Follow the sequence IDs on the right. On the left, hollow cells are free, solid cells have one reference, and hatched cells have more than one. The prefix cache itself can hold a reference.
+
+</details>
 
 ## Quickstart
 
@@ -12,7 +30,13 @@ cd tinyserve
 docker compose up --build --wait
 ```
 
-Open the [live dashboard](http://127.0.0.1:8000/ui) and click **Start demo**. The default key is `local-alpha`. Raise the arrival rate and watch the queue, then switch from **Continuous** to **Static**. In static mode, an empty lane waits for the rest of its batch to finish. Click **Stop demo** to let the queue drain.
+Open the [live dashboard](http://127.0.0.1:8000/ui) and click **Start demo**. The prefilled key is `local-alpha`. The demo sends seeded bursts across three tenants.
+
+1. Raise **Arrival rate** until requests begin to queue. Watch how quickly the sequence IDs change in **Batch lanes**.
+2. Switch to **Static**. A lane can now sit idle while another sequence finishes, even with requests waiting.
+3. Switch back to **Continuous**. In the playground, enable **Shared prefix** and send a prompt twice. Look for `CACHE_HIT` in the event log.
+
+Click **Stop demo** to stop the generated traffic. The playground remains available.
 
 | Local service | What to check |
 | --- | --- |
@@ -24,27 +48,69 @@ Compose binds all three services to loopback. The [development keys](gateway/ten
 
 ## Architecture
 
-```text
-Client -- POST /v1/completions --> FastAPI gateway (one process)
-   ^                              | API key -> tenant, queue and rate checks
-   | JSON or SSE                  | submit / cancel
-   +---------- event dispatch <---+--- pybind11 (tinyserve_core)
-                                  |
-                                  v
-                           C++ engine thread
-                           +-- priority scheduler
-                           +-- paged KV blocks and shared prefixes
-                           +-- simulated prefill and decode
+![FastAPI passes requests to a dedicated C++ engine thread through pybind11. Per-request events flow back to clients. Snapshots feed the dashboard and metrics feed Prometheus and Grafana.](docs/architecture.svg)
 
-Browser  <-- /ui/stream (SSE, 5 Hz) -- gateway <-- engine snapshots
-Grafana  --> Prometheus -----------------------> gateway /metrics
+The gateway and engine share one process. The Python event loop owns the HTTP connections. A dedicated C++ thread advances the batch, so an idle client connection never needs its own inference thread.
+
+### How a request moves through the server
+
+1. **Admit.** The [gateway](gateway/app.py) maps the API key to a tenant, checks queue capacity, then reserves a request and a token budget in the [tenant's two buckets](gateway/limits.py).
+2. **Enqueue.** The [pybind11 bridge](src/bindings.cpp) releases the Python GIL during submission. The [engine](src/engine.cpp) assigns a request ID and moves pending work into the scheduler at the next step.
+3. **Schedule.** The [scheduler](src/scheduler.cpp) admits higher priorities first and breaks ties in arrival order. By default, up to eight sequences share a budget of 512 tokens per step.
+4. **Prefill and decode.** The [prefix cache](src/prefix_cache.cpp) checks full blocks against the prompt and its preceding blocks. The [model](src/model.cpp) processes the remaining prompt tokens. A sequence ready to decode emits one token per decode step.
+5. **Deliver.** One dispatcher polls the engine and routes events by request ID. The gateway streams server-sent events (SSE) or collects a JSON response. A disconnect cancels the request, including while it waits for the first token.
+
+The [dashboard](gateway/dashboard.py) reads snapshots at 5 Hz. It never consumes completion events. [Prometheus](monitoring/prometheus.yml) scrapes the [metrics endpoint](gateway/metrics.py) every five seconds for the [Grafana dashboard](monitoring/grafana/dashboards/tinyserve.json).
+
+<details>
+<summary>Plain-text architecture</summary>
+
+```text
+Client  -- POST /v1/completions --> FastAPI gateway
+Client  <-- JSON or SSE -----------    |       ^
+                                       |       | poll events
+                         submit/cancel |       |
+                               [ tinyserve_core / pybind11 ]
+                                       |       |
+                                       v       |
+                                   C++ engine thread
+                                    |-- Priority scheduler
+                                    |-- Paged KV blocks and prefix cache
+                                    +-- Simulated prefill and decode
+
+Browser  <-- /ui/stream -- FastAPI <-- snapshot()
+Grafana  <-- Prometheus <-- /metrics <-- gateway timings and engine stats
 ```
 
-The engine takes work from a thread-safe queue. Each step admits requests, processes prompt tokens or decodes output, and releases finished sequences. The gateway routes events by request ID. A client disconnect cancels the request, even while it waits for its first token.
+</details>
 
-### Stream a request
+## Continuous vs. static batching
 
-Run this example in a POSIX shell. Set `stream` to `false` for a single JSON response with token counts.
+Suppose A and B start together and C is waiting. A and C each need two decode steps, while B needs five. Each letter represents one emitted token and a dot marks an idle lane. This example leaves out prefill and preemption.
+
+```text
+Step                 1   2   3   4   5   6   7
+Continuous   lane 1  A   A   C   C   .   .   .
+             lane 2  B   B   B   B   B   .   .
+
+Static       lane 1  A   A   .   .   .   C   C
+             lane 2  B   B   B   B   B   .   .
+```
+
+With continuous batching, C starts on step 3. With static batching it waits until step 6, after B finishes. A step's simulated cost depends on the work done, so a three-step head start does not imply a fixed number of milliseconds saved.
+
+## Stream a request
+
+Send a request with the default demo key. Use `stream: false` for one JSON response with token counts.
+
+**PowerShell**
+
+```powershell
+$body = @{ prompt = "same prefix here"; max_tokens = 12; seed = 17; stream = $true } | ConvertTo-Json -Compress
+$body | curl.exe -N http://127.0.0.1:8000/v1/completions -H "Content-Type: application/json" -H "X-API-Key: local-alpha" --data-binary "@-"
+```
+
+**Linux or macOS**
 
 ```sh
 curl -N http://127.0.0.1:8000/v1/completions \
@@ -54,21 +120,27 @@ curl -N http://127.0.0.1:8000/v1/completions \
 
 Each UTF-8 input byte counts as one simulated token. Output IDs map to printable ASCII, so the text has no linguistic meaning. The stream ends with `data: [DONE]`.
 
-## Screenshots and GIF
-
-Recording placeholder for the KV block map and batch lanes under bursty load. To capture it after a local build, run `sh scripts/demo.sh` with port 8000 free and open `/ui`. The script starts the gateway and seeded demo. Press Ctrl+C to stop it.
+| HTTP status | What happened |
+| --- | --- |
+| `401` | The key is missing or invalid. |
+| `422` | The input is invalid, or the request cannot fit the tenant's token capacity or the engine's block pool. |
+| `429` | The tenant has used its current request or token allowance. The `Retry-After` header gives the delay in seconds. |
+| `503` | The engine is unavailable or the shared waiting queue is full. |
 
 ## Benchmark summary
 
-At 10 Poisson requests per second with continuous batching, prefix caching saved **831.9 ± 176.9 ms** of p95 time to first token (TTFT) in paired runs. Each configuration used the same three traces, with a 75% chance of sharing the first 128 prompt bytes.
+At 10 requests per second with Poisson arrivals and continuous batching, prefix caching reduced mean p95 time to first token (TTFT) by **52%**. The paired reduction was **831.9 ± 176.9 ms**. Each configuration used the same three traces, with a 75% chance of sharing the first 128 prompt bytes.
 
 | Batching | Prefix cache | p95 TTFT (ms) | Output tokens/s |
 | --- | --- | ---: | ---: |
 | Continuous | Off | 1,596.8 ± 360.5 | 769.0 ± 8.5 |
 | Continuous | On | 764.9 ± 355.0 | 777.8 ± 2.4 |
+| Static | Off | 1,733.6 ± 341.6 | 769.0 ± 8.5 |
 | Static | On | 905.6 ± 344.5 | 777.8 ± 2.4 |
 
-Values are means ± sample standard deviations across seeds 17, 29 and 43. These are **simulated, virtual-time** scheduler results. They exclude HTTP and gateway costs. At 16 requests/s in bursts, p95 TTFT still reached 14.7 seconds with continuous batching and caching. See the [full sweep and reproduction commands](docs/benchmarks.md) for all 72 runs and the separate HTTP load generator.
+The table reports means ± sample standard deviations across seeds 17, 29 and 43. The [benchmark](scripts/benchmark.py) replays the C++ scheduler in **simulated time**, excluding HTTP and gateway costs. Decode cost scales linearly with batch size, so both policies can deliver the same throughput while clients see different first-token delays.
+
+At 16 requests/s in bursts, mean p95 TTFT still reached 14.7 seconds with continuous batching and caching. See the [full results and reproduction commands](docs/benchmarks.md) for all 72 runs. Use the [HTTP load generator](scripts/loadgen.py) to measure the running gateway in wall-clock time.
 
 ## Design decisions and tradeoffs
 
@@ -101,9 +173,9 @@ ctest --test-dir build --output-on-failure
 PYTHONPATH=build python -m pytest -q tests
 ```
 
-For an idle server, run `PYTHONPATH=build python -m uvicorn gateway.app:create_app --factory`. Set `TINYSERVE_CONFIG` to a YAML file to override the development tenants. The demo requires at least one built-in development key.
+To start the gateway with demo traffic, run `sh scripts/demo.sh` with port 8000 free. For an idle server, run `PYTHONPATH=build python -m uvicorn gateway.app:create_app --factory`. Set `TINYSERVE_CONFIG` to a YAML file to override the development tenants. The demo requires at least one built-in development key.
 
-[CI](.github/workflows/ci.yml) caches pip downloads and compiler output. It runs CTest and pytest in Release and with `-DTINYSERVE_ASAN_UBSAN=ON`. Use `-DTINYSERVE_TSAN=ON` in a separate build directory for ThreadSanitizer.
+[CI](.github/workflows/ci.yml) runs CTest and pytest in Release and with `-DTINYSERVE_ASAN_UBSAN=ON`. The Release job also starts Docker Compose, fetches the console and provisioned Grafana dashboard, and checks that Prometheus reports the gateway as up. Use `-DTINYSERVE_TSAN=ON` in a separate build directory for ThreadSanitizer.
 
 ## Limitations
 
