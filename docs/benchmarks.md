@@ -118,3 +118,32 @@ python scripts/loadgen.py --url http://127.0.0.1:18247 --pattern poisson --rate 
 ```
 
 Each file includes the trace settings, outcomes, elapsed time, throughput, a `summary` object and individual request measurements. Empty percentile populations produce JSON `null`.
+
+## First-token admission control
+
+At 12 offered requests/s, [enabling the guard](../README.md#optional-first-token-admission-control) brought p95 time to first token down **88%**, from 9.86 s to 1.21 s. It also cost **49 completions**. For an interactive workload, 168 of 282 requests finished with a first token within one second, up from 40. For a batch job where every request matters, the default completed more work.
+
+| Offered req/s | Guard | Sent | Finished | Timely | 429 | 503 | p95 TTFT (ms) | Peak in flight | Tokens/s |
+| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 6 | Off | 132 | 132 | 132 | 0 | 0 | 380 | 13 | 408.8 |
+| 6 | 500 ms | 132 | 132 | 132 | 0 | 0 | 378 | 13 | 407.2 |
+| 12 | Off | 282 | 235 | 40 | 0 | 47 | 9,865 | 75 | 526.7 |
+| 12 | 500 ms | 282 | 186 | 168 | 0 | 96 | 1,206 | 20 | 534.8 |
+| 30 | Off | 742 | 244 | 16 | 45 | 453 | 9,689 | 83 | 543.5 |
+| 30 | 500 ms | 742 | 187 | 95 | 26 | 529 | 2,273 | 29 | 527.6 |
+
+**Timely** counts finished requests with client TTFT at most 1,000 ms. This illustrative target includes failures as misses when divided by all arrivals. The p95 column covers finished streams only. Tokens/s includes drain time. At 12 requests/s the guarded run ended after 26.15 s versus 34.57 s by default, which explains how similar token rates can accompany fewer completions.
+
+The 500 ms threshold is reactive. During a burst, new requests can enter until the oldest pending request crosses that threshold. At 30 requests/s, p95 still exceeded two seconds. Prometheus attributed every 503 in the guarded runs to `first_token_backlog` and every baseline 503 to `queue_full`. HTTP 429 responses came from tenant request limits.
+
+**Reproduction.** Repeat the [HTTP procedure](#reproduce-the-http-runs) with a fresh process for each setting, first with the default config and then with `max_pending_ms: 500` uncommented. Use distinct output paths and capture `/metrics` after each drain. These are fresh baseline measurements, one pair per rate on the same Windows host, using seed 17, no retries and the same 24-second Poisson arrival windows. Host load and scheduling vary. The single seed and short runs limit generalization.
+
+To compute the timely count from a load-generator JSON file:
+
+```python
+import json
+from pathlib import Path
+
+run = json.loads(Path("build/http-12.json").read_text(encoding="utf-8"))
+print(sum(r["outcome"] == "finished" and r["ttft_ms"] <= 1000 for r in run["requests"]))
+```
