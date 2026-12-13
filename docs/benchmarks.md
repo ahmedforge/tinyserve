@@ -81,8 +81,40 @@ Each of 18 seeded traces is reused for all four configurations. Tenants rotate t
 
 Prompts have 144 ASCII bytes. Each has a 75% chance of starting with the same 128 bytes, followed by a unique 16-byte suffix. Output lengths are sampled uniformly from 32, 64 and 128 tokens.
 
-For a separate wall-clock measurement, start the local gateway with the default development tenants and run the SSE client. Its JSON includes dispatch lag, HTTP status, first-token delay, elapsed time and token counts for each request. Rates are offered loads, so actual request counts vary.
+## HTTP streaming
+
+With the default 64-place waiting queue, doubling the offered rate from 6 to 12 requests/s increased streamed throughput by 31%, while p95 time to first token grew about 23-fold. At 30 requests/s the gateway rejected 502 of 742 requests (67.7%). The similar p95 values at 12 and 30 requests/s only describe streams that finished.
+
+| Offered req/s | Sent | Finished | HTTP 429 | HTTP 503 | Peak in flight | Tokens/s | Peak server MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 6 | 132 | 132 | 0 | 0 | 13 | 408.4 | 62.9 |
+| 12 | 282 | 236 | 0 | 46 | 75 | 533.0 | 70.1 |
+| 30 | 742 | 240 | 45 | 457 | 83 | 538.2 | 76.4 |
+
+| Offered req/s | First token p50 / p95 / p99 (ms) | Completion p50 / p95 / p99 (ms) | Dispatch lag p95 (ms) | Window + drain (s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 6 | 43 / 407 / 499 | 906 / 2,002 / 2,252 | 13.3 | 24.68 |
+| 12 | 5,826 / 9,344 / 9,539 | 6,471 / 10,841 / 11,299 | 13.5 | 34.34 |
+| 30 | 8,340 / 9,248 / 9,487 | 9,213 / 10,857 / 11,154 | 28.3 | 34.48 |
+
+**Method.** One cold run per rate on Windows x64, AMD Ryzen AI 7 445, Python 3.12.10, Uvicorn 0.56.0, HTTPX 0.29.0, Release engine at `ee4d083`. The client and single server process shared the machine over loopback. Each run used the prompt mix above, a fresh server, default tenants and no dashboard traffic. This short, single-seed sample cannot establish sustained capacity or GPU performance.
+
+The client measures from dispatch to first nonempty SSE token and to stream completion. Nearest-rank latency percentiles include only streams with the requested token count and `[DONE]`. Dispatch lag covers all scheduled requests. Peak in flight counts overlapping client requests, including those awaiting admission. Throughput divides observed tokens by the arrival window plus drain time. No streams were incomplete and no transport errors occurred.
+
+HTTP 429 indicates tenant throttling. HTTP 503 can mean a full queue or an unavailable engine. The client cannot distinguish these causes. Peak memory is the Windows server process peak working set since startup, read after drain with `(Get-Process -Id <server-pid>).PeakWorkingSet64 / 1MB` in PowerShell.
+
+### Reproduce the HTTP runs
+
+After the [native build](../README.md#build-and-test-on-linux), start an idle gateway in one terminal with the default configuration. Wait for readiness and run the client in a second terminal from the repository root. Repeat with a fresh server for rates 12 and 30. The seed fixes arrivals and payloads, while wall-clock timings depend on the host.
 
 ```sh
-python scripts/loadgen.py --pattern bursty --rate 10 --duration 60 --shared-ratio 0.75 --seed 17 --output build/load.json
+PYTHONPATH=build python -m uvicorn gateway.app:create_app --factory --host 127.0.0.1 --port 18247 --no-access-log
 ```
+
+```sh
+rate=6
+curl -fsS http://127.0.0.1:18247/health/ready &&
+python scripts/loadgen.py --url http://127.0.0.1:18247 --pattern poisson --rate "$rate" --duration 24 --shared-ratio 0.75 --seed 17 --output "build/http-$rate.json"
+```
+
+Each file includes the trace settings, outcomes, elapsed time, throughput, a `summary` object and individual request measurements. Empty percentile populations produce JSON `null`.

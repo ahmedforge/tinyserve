@@ -129,6 +129,14 @@ Each UTF-8 input byte counts as one simulated token. Output IDs map to printable
 
 ## Benchmark summary
 
+### HTTP streaming on localhost
+
+At **6 offered requests/s**, all 132 streams finished and p95 time to first token was **407 ms**. At **12 requests/s**, 46 of 282 requests returned HTTP 503 and successful streams took **9.34 s** at p95 to deliver their first token. Increasing the load to 30 requests/s added just four completions over the same 24-second arrival window plus drain.
+
+These are client wall-clock measurements through FastAPI and the C++ simulator on one Windows laptop-class CPU. The model emits synthetic tokens. See [latency, memory, rejection counts and reproduction steps](docs/benchmarks.md#http-streaming).
+
+### Scheduler replay in simulated time
+
 At 10 requests per second with Poisson arrivals and continuous batching, prefix caching reduced mean p95 time to first token (TTFT) by **52%**. The paired reduction was **831.9 ± 176.9 ms**. Each configuration used the same three traces, with a 75% chance of sharing the first 128 prompt bytes.
 
 | Batching | Prefix cache | p95 TTFT (ms) | Output tokens/s |
