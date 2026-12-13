@@ -147,3 +147,37 @@ from pathlib import Path
 run = json.loads(Path("build/http-12.json").read_text(encoding="utf-8"))
 print(sum(r["outcome"] == "finished" and r["ttft_ms"] <= 1000 for r in run["requests"]))
 ```
+
+## Noisy neighbor experiment
+
+How much does a short request wait behind another tenant's long generations? With the backlog guard off, [tenant rotation](../README.md#tenant-fairness) cut the quiet tenant's p95 time to first token from **18.96 s to 1.34 s**. Of its 32 requests, 16 finished with a first token within one second, up from two. The busy tenant paid a cost: its p95 rose from 18.97 s to 21.86 s.
+
+| Run | Fairness | Guard | Quiet finished / 32 | Quiet timely / 32 | Quiet p50 / p95 TTFT (ms) | Busy finished / 144 | Busy p95 TTFT (ms) | Total time (s) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| fifo | Off | Off | 22 | 2 | 10,741 / 18,965 | 100 | 18,970 | 36.30 |
+| rotate | On | Off | 24 | 16 | 579 / 1,336 | 112 | 21,862 | 39.42 |
+| global | Off | 500 ms shared | 10 | 4 | 1,458 / 2,162 | 53 | 1,978 | 19.34 |
+| scoped | On | 500 ms per tenant | 18 | 12 | 142 / 2,039 | 52 | 2,203 | 19.50 |
+
+The first pair isolates scheduling. The second pair changes both scheduling and guard scope. With the guard enabled the quiet tenant still had 14 rejections under rotation. A busy tenant can occupy all eight slots before a probe arrives. Rotation takes effect when a slot opens.
+
+**Workload.** Each fresh local gateway took the same 16 seconds of equal-priority arrivals, followed by drain. Alpha sent nine requests/s for 192 tokens each. Beta sent two requests/s for 16 tokens each, starting at 250 ms. Both used 144-byte prompts with a common 128-byte prefix. The client never retried. The same Windows host and simulated model as the HTTP runs were used. These are single runs with small samples, especially for the quiet tenant. Compare timely counts as well as percentiles, which cover only finished streams. All other requests returned HTTP 503. Prometheus recorded queue saturation in the unguarded runs and first-token backlog in both guarded runs.
+
+### Reproduce
+
+Build the Python extension from the current sources. Copy `gateway/tenants.yaml` to `build/fifo.yaml`, `build/rotate.yaml`, `build/global.yaml` and `build/scoped.yaml`. Set `tenant_fairness: true` only in rotate and scoped. Uncomment `max_pending_ms: 500` only in global and scoped. Keep all other settings unchanged.
+
+Run these commands from the repository root in separate terminals, using the same run name in each. Stop the gateway after each client run and repeat for the other three names.
+
+```sh
+run=fifo
+TINYSERVE_CONFIG="build/$run.yaml" PYTHONPATH=build python -m uvicorn gateway.app:create_app --factory --host 127.0.0.1 --port 18247 --no-access-log
+```
+
+```sh
+run=fifo
+python -m scripts.noisy_neighbor --config "build/$run.yaml" --port 18247 --output "build/$run.json"
+curl -fsS http://127.0.0.1:18247/metrics | grep '^tinyserve_rejections_total'
+```
+
+The client writes raw request timings and a `by_tenant` summary. The settings are read from the client-side copy of the YAML, so make sure the server uses that same file.
