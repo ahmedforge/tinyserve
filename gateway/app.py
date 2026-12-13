@@ -30,7 +30,9 @@ class Completion(BaseModel):
 
 class Gateway:
     def __init__(self, path, clock, engine_factory):
-        self.max_queue, self.keys, self.budgets = load_config(path, clock)
+        config, self.keys, self.budgets = load_config(path, clock)
+        self.max_queue = config.max_queue
+        self.max_pending_ms = config.max_pending_ms
         self.engine = engine_factory()
         self.metrics = Metrics(self.engine, clock)
         self.dashboard = Dashboard(self, clock)
@@ -75,6 +77,15 @@ class Gateway:
             key = bearer if key in (None, bearer) else None
         return self.keys.get(key)
 
+    def pending_too_long(self):
+        if self.max_pending_ms is None:
+            return False
+        # Channels retain admission order. Skip streams already delivering tokens.
+        for _, timing in self.channels.values():
+            if timing.previous is None:
+                return self.metrics.clock() >= timing.start + self.max_pending_ms / 1000
+        return False
+
     def start(self, headers, body):
         tenant = self.tenant_for(headers)
         if tenant is None:
@@ -83,6 +94,9 @@ class Gateway:
         if not self.ready or self.engine.stats()["waiting"] >= self.max_queue:
             self.metrics.reject(tenant, "queue_full" if self.ready else "unavailable")
             raise HTTPException(503, "Engine unavailable or queue full")
+        if self.pending_too_long():
+            self.metrics.reject(tenant, "first_token_backlog")
+            raise HTTPException(503, "First-token backlog", headers={"Retry-After": "1"})
 
         # One simulated input token per UTF-8 byte. Reserve the entire output
         # allowance before submission so concurrent streams cannot overspend.

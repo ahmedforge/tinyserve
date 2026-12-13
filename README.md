@@ -125,7 +125,15 @@ Each UTF-8 input byte counts as one simulated token. Output IDs map to printable
 | `401` | The key is missing or invalid. |
 | `422` | The input is invalid, or the request cannot fit the tenant's token capacity or the engine's block pool. |
 | `429` | The tenant has used its current request or token allowance. The `Retry-After` header gives the delay in seconds. |
-| `503` | The engine is unavailable or the shared waiting queue is full. |
+| `503` | The engine is unavailable, the waiting queue is full, or the optional first-token backlog guard is active. |
+
+### Optional first-token admission control
+
+Uncomment `max_pending_ms: 500` in [tenants.yaml](gateway/tenants.yaml) and restart the gateway to try it. Omit the field to keep the default behavior. The value must be a positive integer in milliseconds.
+
+If any admitted request has waited at least that long for its first token at the gateway, new authenticated requests receive HTTP 503 with `Retry-After: 1` before spending tenant budget. The gateway checks again on each arrival. Existing streams continue. The hard queue limit takes precedence. Count these rejections with `sum(tinyserve_rejections_total{reason="first_token_backlog"})` in Prometheus.
+
+This is a shared overload signal. One slow prompt can temporarily block other tenants, and requests admitted during a burst can exceed the threshold. The retry delay is advisory.
 
 ## Benchmark summary
 

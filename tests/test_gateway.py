@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from gateway.app import create_app
+from gateway.metrics import RequestTiming
 from tinyserve_core import Engine
 
 
@@ -109,6 +110,54 @@ async def test_token_refill_rounding_and_atomic_debit(config):
         assert (await post(1)).status_code == 200
         now[0] = 6
         assert (await post(3)).status_code == 200
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "true", "0.5"])
+async def test_invalid_pending_threshold(config, limit):
+    config.write_text(config.read_text() + f"\nmax_pending_ms: {limit}\n")
+    app = create_app(config)
+    with pytest.raises(ValueError, match="max_pending_ms"):
+        async with app.router.lifespan_context(app):
+            pytest.fail("invalid threshold accepted")
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_first_token_backlog_admission_and_recovery(config, enabled):
+    if enabled:
+        config.write_text(config.read_text() + "\nmax_pending_ms: 500\n")
+    now = [0.0]
+    app = create_app(config, clock=lambda: now[0], engine_factory=instant)
+    async with client_for(app) as client:
+        gateway = app.state.gateway
+        # Hold a synthetic channel before its first token without racing the engine.
+        pending = RequestTiming(gateway.metrics)
+        gateway.channels[-1] = asyncio.Queue(), pending
+        body = {"prompt": "", "max_tokens": 1}
+        now[0] = .499
+        assert not gateway.pending_too_long()
+        now[0] = .5
+        if not enabled:
+            assert (await client.post(URL, headers=AUTH, json=body)).status_code == 200
+            return
+        for stream in (True, False):
+            response = await client.post(URL, headers=AUTH, json={**body, "stream": stream})
+            assert response.status_code == 503
+            assert response.headers["Retry-After"] == "1"
+        assert gateway.engine.stats()["step"] == 0
+        budget = gateway.budgets["first"]
+        assert (budget.requests, budget.tokens) == (2, 60)
+        assert gateway.metrics.registry.get_sample_value(
+            "tinyserve_rejections_total", {"tenant": "first", "reason": "first_token_backlog"}
+        ) == 2
+        pending.token()
+        # A stream that already received a token cannot mask another waiting one.
+        gateway.channels[-2] = asyncio.Queue(), RequestTiming(gateway.metrics)
+        now[0] = 1
+        assert gateway.pending_too_long()
+        gateway.channels.pop(-2)
+        assert not gateway.pending_too_long()
+        for _ in range(2):
+            assert (await client.post(URL, headers=AUTH, json=body)).status_code == 200
 
 
 async def test_queue_pressure_returns_503_without_charging_tenant(config):

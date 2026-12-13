@@ -15,6 +15,7 @@ class Tenant(BaseModel):
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     max_queue: int = Field(gt=0)
+    max_pending_ms: int | None = Field(default=None, gt=0)
     tenants: dict[str, Tenant] = Field(min_length=1)
 
 
@@ -56,4 +57,4 @@ def load_config(path, clock):
             if not key.strip() or key != key.strip() or key in keys:
                 raise ValueError("API keys must be nonblank, trimmed and unique")
             keys[key] = name
-    return config.max_queue, keys, budgets
+    return config, keys, budgets
