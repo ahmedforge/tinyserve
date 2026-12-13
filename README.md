@@ -133,7 +133,15 @@ Uncomment `max_pending_ms: 500` in [tenants.yaml](gateway/tenants.yaml) and rest
 
 If any admitted request has waited at least that long for its first token at the gateway, new authenticated requests receive HTTP 503 with `Retry-After: 1` before spending tenant budget. The gateway checks again on each arrival. Existing streams continue. The hard queue limit takes precedence. Count these rejections with `sum(tinyserve_rejections_total{reason="first_token_backlog"})` in Prometheus.
 
-This is a shared overload signal. One slow prompt can temporarily block other tenants, and requests admitted during a burst can exceed the threshold. The retry delay is advisory.
+By default this signal is shared. One slow prompt can temporarily block other tenants. Requests admitted during a burst can exceed the threshold, and the retry delay is advisory.
+
+### Tenant fairness
+
+Set `tenant_fairness: true` in [tenants.yaml](gateway/tenants.yaml) and restart the gateway after rebuilding the native module. The default is `false`. Direct Python callers can use `Engine(tenant_fairness=True)`.
+
+* **Scheduling.** The highest priority still wins. Within that class the oldest waiter goes first, then the scheduler rotates through waiting tenant names in sorted order, taking the front request of each tenant. It resets the rotation when the class drains. A lone tenant can fill every slot. Each selection scans the highest priority waiting class.
+* **Admission.** If `max_pending_ms` is set, the gateway checks only requests from the authenticated tenant, including its other API keys. The hard queue limit remains global.
+* **Limits.** Rotation shares admission turns. A long sequence keeps its slot until it finishes or is preempted under memory pressure. Tenants can still compete for KV memory, and higher priorities can starve lower ones. Dashboard queue positions show storage order, which can differ from the next admission order.
 
 ## Benchmark summary
 

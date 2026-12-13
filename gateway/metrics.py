@@ -54,8 +54,9 @@ class Metrics:
 
 
 class RequestTiming:
-    def __init__(self, metrics):
+    def __init__(self, metrics, tenant=None):
         self.metrics = metrics
+        self.tenant = tenant
         self.start = metrics.clock()
         self.previous = None
 

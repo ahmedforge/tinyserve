@@ -1,6 +1,8 @@
 # Public development keys for the local simulator. Use TINYSERVE_CONFIG for private keys.
 max_queue: 64
-# Optional: stop admitting requests while any stream has waited this long for token 1.
+# Rotate equal-priority admissions across tenants and scope the optional guard by tenant.
+tenant_fairness: false
+# Optional: stop admissions when the oldest applicable request is still awaiting token 1.
 # max_pending_ms: 500
 tenants:
   alpha:

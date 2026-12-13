@@ -16,6 +16,7 @@ struct SchedulerConfig {
     std::size_t max_batched_tokens = 512;
     BatchMode mode = BatchMode::continuous;
     bool prefix_cache = true;
+    bool tenant_fairness = false;
 };
 
 struct Emission {
@@ -58,8 +59,10 @@ private:
     bool grow(SequenceId id, std::size_t count, StepResult& result);
     bool advance(Sequence& seq, std::size_t allowance, StepResult& result,
                  std::vector<Sequence*>& decode);
-    // Equivalent keys retain insertion order, giving FCFS within a priority.
+    // Equivalent keys retain insertion order, including within each tenant.
     using Queue = std::multimap<int, Sequence, std::greater<int>>;
+    Queue::iterator next_waiter();
+    std::map<int, std::string> last_tenant_;
     Model& model_;
     BlockManager& pool_;
     SchedulerConfig config_;

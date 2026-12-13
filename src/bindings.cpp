@@ -53,6 +53,7 @@ py::dict snapshot_dict(const Engine& engine, std::size_t limit) {
     return py::dict("step"_a=view.stats.step, "stats"_a=stats_dict(view.stats),
                     "mode"_a=(view.config.mode == BatchMode::continuous ? "continuous" : "static"),
                     "max_batch_size"_a=view.config.max_batch_size,
+                    "tenant_fairness"_a=view.config.tenant_fairness,
                     "blocks"_a=blocks, "running"_a=slots(view.running),
                     "waiting"_a=py::dict("length"_a=view.stats.waiting,
                                          "items"_a=slots(view.waiting)), "events"_a=events);
@@ -62,15 +63,16 @@ py::dict snapshot_dict(const Engine& engine, std::size_t limit) {
 PYBIND11_MODULE(tinyserve_core, m) {
     py::class_<Engine>(m, "Engine")
         .def(py::init([](std::size_t blocks, std::size_t block_size, std::size_t batch,
-                         std::size_t tokens, const std::string& mode, bool cache, bool real) {
+                         std::size_t tokens, const std::string& mode, bool cache, bool real,
+                         bool fair) {
             if (mode != "continuous" && mode != "static")
                 throw py::value_error("mode must be continuous or static");
             const auto policy = mode == "static" ? BatchMode::static_batch : BatchMode::continuous;
             return std::make_unique<Engine>(blocks, block_size,
-                                            SchedulerConfig{batch, tokens, policy, cache}, real);
+                                            SchedulerConfig{batch, tokens, policy, cache, fair}, real);
         }), "total_blocks"_a=256, "block_size"_a=16, "max_batch_size"_a=8,
              "max_batched_tokens"_a=512, "mode"_a="continuous",
-             "prefix_cache"_a=true, "real_time"_a=true)
+             "prefix_cache"_a=true, "real_time"_a=true, "tenant_fairness"_a=false)
         .def("submit", [](Engine& engine, std::vector<Token> prompt, std::size_t target,
                           std::string tenant, int priority, std::uint64_t seed) {
             py::gil_scoped_release release;

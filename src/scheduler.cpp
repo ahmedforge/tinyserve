@@ -31,14 +31,39 @@ Submission Scheduler::submit(Request request) {
     return Submission::accepted;
 }
 
+Scheduler::Queue::iterator Scheduler::next_waiter() {
+    auto first = waiting_.begin();
+    if (!config_.tenant_fairness) return first;
+    const auto cursor = last_tenant_.find(first->first);
+    if (cursor == last_tenant_.end()) return first;
+
+    // Round-robin over tenant names in the highest priority class. Strict
+    // comparisons keep the oldest queued request for each name. Wrap once.
+    auto smallest = first;
+    auto successor = waiting_.end();
+    for (auto it = first; it != waiting_.end() && it->first == first->first; ++it) {
+        const auto& name = it->second.request.tenant;
+        if (name < smallest->second.request.tenant) smallest = it;
+        if (name > cursor->second &&
+            (successor == waiting_.end() || name < successor->second.request.tenant))
+            successor = it;
+    }
+    return successor == waiting_.end() ? smallest : successor;
+}
+
 void Scheduler::admit() {
     if (config_.mode == BatchMode::static_batch && !running_.empty()) return;
     const auto limit = std::min(config_.max_batch_size, config_.max_batched_tokens);
     while (running_.size() < limit && !waiting_.empty()) {
-        auto next = waiting_.begin();
+        auto next = next_waiter();
         const auto& request = next->second.request;
         if (pool_.allocate(request.id, 0) != Result::ok) break;
+        const int priority = next->first;
         running_.insert(waiting_.extract(next));
+        if (config_.tenant_fairness) {
+            if (waiting_.find(priority) == waiting_.end()) last_tenant_.erase(priority);
+            else last_tenant_[priority] = request.tenant;
+        }
     }
 }
 
@@ -48,7 +73,10 @@ bool Scheduler::cancel(SequenceId id) {
         for (auto it = queue->begin(); it != queue->end(); ++it) {
             if (it->second.request.id != id) continue;
             if (queue == &running_) (void)pool_.free(id);
+            const int priority = it->first;
             queue->erase(it);
+            if (queue == &waiting_ && waiting_.find(priority) == waiting_.end())
+                last_tenant_.erase(priority);
             return true;
         }
     }

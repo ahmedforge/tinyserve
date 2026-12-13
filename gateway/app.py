@@ -33,7 +33,8 @@ class Gateway:
         config, self.keys, self.budgets = load_config(path, clock)
         self.max_queue = config.max_queue
         self.max_pending_ms = config.max_pending_ms
-        self.engine = engine_factory()
+        self.tenant_fairness = config.tenant_fairness
+        self.engine = engine_factory(tenant_fairness=True) if self.tenant_fairness else engine_factory()
         self.metrics = Metrics(self.engine, clock)
         self.dashboard = Dashboard(self, clock)
         self.metrics.on_reject = self.dashboard.reject
@@ -77,11 +78,13 @@ class Gateway:
             key = bearer if key in (None, bearer) else None
         return self.keys.get(key)
 
-    def pending_too_long(self):
+    def pending_too_long(self, tenant=None):
         if self.max_pending_ms is None:
             return False
         # Channels retain admission order. Skip streams already delivering tokens.
         for _, timing in self.channels.values():
+            if self.tenant_fairness and timing.tenant != tenant:
+                continue
             if timing.previous is None:
                 return self.metrics.clock() >= timing.start + self.max_pending_ms / 1000
         return False
@@ -94,7 +97,7 @@ class Gateway:
         if not self.ready or self.engine.stats()["waiting"] >= self.max_queue:
             self.metrics.reject(tenant, "queue_full" if self.ready else "unavailable")
             raise HTTPException(503, "Engine unavailable or queue full")
-        if self.pending_too_long():
+        if self.pending_too_long(tenant):
             self.metrics.reject(tenant, "first_token_backlog")
             raise HTTPException(503, "First-token backlog", headers={"Retry-After": "1"})
 
@@ -113,7 +116,7 @@ class Gateway:
             raise HTTPException(429, reason, headers={"Retry-After": str(delay)})
 
         # No await between submission and registration: dispatch cannot race us.
-        timing = RequestTiming(self.metrics)
+        timing = RequestTiming(self.metrics, tenant)
         try:
             request_id = self.engine.submit(prompt, body.max_tokens, tenant,
                                             body.priority, body.seed)

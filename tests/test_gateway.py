@@ -160,6 +160,26 @@ async def test_first_token_backlog_admission_and_recovery(config, enabled):
             assert (await client.post(URL, headers=AUTH, json=body)).status_code == 200
 
 
+@pytest.mark.parametrize("fair", [False, True])
+async def test_guard_is_tenant_scoped_only_with_fairness(config, fair):
+    config.write_text(config.read_text() + f"\nmax_pending_ms: 500\ntenant_fairness: {str(fair).lower()}\n")
+    now = [0.0]
+    app = create_app(config, clock=lambda: now[0])
+    async with client_for(app) as client:
+        gateway = app.state.gateway
+        assert gateway.engine.snapshot()["tenant_fairness"] is fair
+        gateway.channels[-1] = asyncio.Queue(), RequestTiming(gateway.metrics, "first")
+        now[0] = .5
+        body = {"prompt": "", "max_tokens": 1}
+        assert (await client.post(URL, headers=AUTH, json=body)).status_code == 503
+        second = {"X-API-Key": "second-key"}
+        response = await client.post(URL, headers=second, json=body)
+        assert response.status_code == (200 if fair else 503)
+        gateway.channels[-2] = asyncio.Queue(), RequestTiming(gateway.metrics, "second")
+        now[0] = 1
+        assert (await client.post(URL, headers=second, json=body)).status_code == 503
+
+
 async def test_queue_pressure_returns_503_without_charging_tenant(config):
     app = create_app(config, clock=lambda: 0, engine_factory=lambda: Engine(max_batch_size=1))
     async with client_for(app) as client:

@@ -77,6 +77,54 @@ TEST(Scheduler, HigherPriorityWinsContentionAndTiesAreFirstComeFirstServed) {
     EXPECT_TRUE(scheduler.empty());
 }
 
+TEST(Scheduler, TenantRotationWrapsAndPreservesPriorityAndTenantOrder) {
+    for (bool fair : {false, true}) {
+        SimulatedModel model;
+        BlockManager pool(16, 4);
+        Scheduler scheduler(model, pool, {1, 8, BatchMode::continuous, true, fair});
+        const std::array<const char*, 7> tenants{"b", "b", "b", "a", "c", "a", "a"};
+        for (std::size_t i = 0; i < tenants.size(); ++i) {
+            auto r = request(i + 1, 1, i == 6 ? 1 : 0, 0);
+            r.tenant = tenants[i];
+            ASSERT_EQ(scheduler.submit(r), Submission::accepted);
+        }
+        const std::vector<SequenceId> rotated{7, 1, 5, 4, 2, 6, 3};
+        const std::vector<SequenceId> fifo{7, 1, 2, 3, 4, 5, 6};
+        for (auto id : fair ? rotated : fifo) {
+            const auto result = scheduler.step();
+            ASSERT_EQ(result.emissions.size(), 1u);
+            EXPECT_EQ(result.emissions.front().id, id);
+        }
+        EXPECT_TRUE(scheduler.empty());
+    }
+}
+
+TEST(Scheduler, FairBatchFillsSpareSlotsAndResetsAfterCancellation) {
+    SimulatedModel model;
+    BlockManager pool(16, 4);
+    Scheduler scheduler(model, pool, {3, 8, BatchMode::continuous, true, true});
+    for (auto id : {1u, 2u, 3u, 4u, 5u}) {
+        auto r = request(id, 1, 0, 0);
+        r.tenant = id == 5 ? "b" : "a";
+        ASSERT_EQ(scheduler.submit(r), Submission::accepted);
+    }
+    const auto batch = scheduler.step();
+    ASSERT_EQ(batch.emissions.size(), 3u);
+    EXPECT_EQ(batch.emissions[0].id, 1u);
+    EXPECT_EQ(batch.emissions[1].id, 5u);
+    EXPECT_EQ(batch.emissions[2].id, 2u);
+    ASSERT_TRUE(scheduler.cancel(3));
+    ASSERT_TRUE(scheduler.cancel(4));
+    for (auto id : {6u, 7u}) {
+        auto r = request(id, 1, 0, 0);
+        r.tenant = id == 6 ? "z" : "b";
+        ASSERT_EQ(scheduler.submit(r), Submission::accepted);
+    }
+    const auto fresh = scheduler.step();
+    ASSERT_EQ(fresh.emissions.size(), 2u);
+    EXPECT_EQ(fresh.emissions.front().id, 6u);
+}
+
 TEST(Scheduler, MixedPrefillAndDecodeRespectOneSharedBudget) {
     SimulatedModel model({ClockMode::virtual_time, 1us, 10us});
     BlockManager pool(16, 4);

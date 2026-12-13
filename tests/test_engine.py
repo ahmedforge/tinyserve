@@ -2,6 +2,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import pytest
+
 from tinyserve_core import Engine
 
 
@@ -94,9 +96,10 @@ def test_snapshot_is_coherent_and_bounded():
     check_snapshot(engine.snapshot(), 16)
 
 
-def test_concurrent_stress():
+@pytest.mark.parametrize("fair", [False, True])
+def test_concurrent_stress(fair):
     engine = Engine(total_blocks=32, block_size=4, max_batch_size=5,
-                    max_batched_tokens=12, real_time=False)
+                    max_batched_tokens=12, real_time=False, tenant_fairness=fair)
     barrier = Barrier(8)
 
     def producer(worker):

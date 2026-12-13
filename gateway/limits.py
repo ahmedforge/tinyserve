@@ -16,6 +16,7 @@ class Config(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     max_queue: int = Field(gt=0)
     max_pending_ms: int | None = Field(default=None, gt=0)
+    tenant_fairness: bool = False
     tenants: dict[str, Tenant] = Field(min_length=1)
 
 
