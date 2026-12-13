@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from scripts.benchmark import p95_us, summarize
-from scripts.loadgen import Arrival, run, trace
+from scripts.loadgen import Arrival, http_summary, percentiles, run, trace
 from tinyserve_bench import replay
 
 
@@ -55,6 +55,22 @@ async def test_open_loop_dispatch_does_not_wait_for_prior_response():
     assert data["outcomes"] == {"finished": 1, "incomplete": 1, "rejected": 1, "error": 1}
     assert data["requests"][0]["ttft_ms"] is not None
     assert data["sent"] == 4 and all(row["lag_ms"] >= 0 for row in data["requests"])
+    summary = data["summary"]
+    assert summary["peak_in_flight"] >= 2
+    assert summary["statuses"] == {"200": 2, "429": 1, "no_response": 1}
+    assert summary["finished"] == 1
+    assert summary["ttft_ms"]["p95"] == data["requests"][0]["ttft_ms"]
+    assert summary["completion_ms"]["p99"] == data["requests"][0]["elapsed_ms"]
+
+
+def test_http_nearest_ranks_and_absent_successes():
+    assert percentiles(range(100, 0, -1)) == {"p50": 50, "p95": 95, "p99": 99}
+    assert percentiles([8, 2]) == {"p50": 2, "p95": 8, "p99": 8}
+    missing = {"p50": None, "p95": None, "p99": None}
+    assert http_summary([])["dispatch_lag_ms"] == missing
+    rejected = http_summary([dict(outcome="rejected", status=503, lag_ms=4)])
+    assert rejected["ttft_ms"] == rejected["completion_ms"] == missing
+    assert rejected["dispatch_lag_ms"]["p99"] == 4
 
 
 def test_replay_charges_idle_time_and_only_uncached_prefill():

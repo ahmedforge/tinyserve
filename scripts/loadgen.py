@@ -81,7 +81,37 @@ async def request(client, item, key, origin):
     return row
 
 
+def percentiles(samples):
+    """Nearest ranks in milliseconds. Empty populations have no latency."""
+    values = sorted(samples)
+    return {f"p{p}": values[(p * len(values) - 1) // 100] if values else None
+            for p in (50, 95, 99)}
+
+
+def http_summary(rows):
+    finished = [r for r in rows if r["outcome"] == "finished"]
+    return {
+        "statuses": dict(Counter(str(r["status"]) if r["status"] is not None
+                                 else "no_response" for r in rows)),
+        "finished": len(finished),
+        "ttft_ms": percentiles(r["ttft_ms"] for r in finished),
+        "completion_ms": percentiles(r["elapsed_ms"] for r in finished),
+        "dispatch_lag_ms": percentiles(r["lag_ms"] for r in rows),
+    }
+
+
 async def run(client, items, keys, duration):
+    active = peak = 0
+
+    async def tracked(item):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            return await request(client, item, keys[item.tenant], origin)
+        finally:
+            active -= 1
+
     origin = time.perf_counter()
     tasks = []
     async with asyncio.TaskGroup() as group:
@@ -89,10 +119,11 @@ async def run(client, items, keys, duration):
             # Deadlines never depend on responses or previous dispatch delays.
             while (delay := origin + item.at - time.perf_counter()) > 0:
                 await asyncio.sleep(delay)
-            tasks.append(group.create_task(request(client, item, keys[item.tenant], origin)))
+            tasks.append(group.create_task(tracked(item)))
     rows = [task.result() for task in tasks]
     elapsed = max(duration, time.perf_counter() - origin)
     return dict(requests=rows, sent=len(rows), outcomes=dict(Counter(r["outcome"] for r in rows)),
+                summary={**http_summary(rows), "peak_in_flight": peak},
                 elapsed_s=elapsed, tokens_per_second=sum(r["tokens"] for r in rows) / elapsed)
 
 
@@ -121,6 +152,8 @@ async def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({"settings": settings, **results}, indent=2) + "\n", encoding="utf-8")
     print(f"{results['sent']} requests: {results['outcomes']} -> {args.output}")
+    print(json.dumps(results["summary"], indent=2))
+    print(f"{results['tokens_per_second']:.1f} streamed tokens/s")
 
 
 if __name__ == "__main__":
