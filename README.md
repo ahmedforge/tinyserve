@@ -5,6 +5,8 @@
 
 tinyserve is a **single-node LLM inference simulator**. It lets you watch a request wait for a batch slot, reuse a cached prompt, and stream tokens back to a client. A C++ scheduler manages paged key/value (KV) memory while a FastAPI gateway handles multiple tenants. The model generates deterministic tokens, so you can compare scheduling policies without a GPU or model weights.
 
+**[Try the interactive replay →](https://ahmedforge.github.io/tinyserve/)** Compare FIFO and fair rotation on 120 recorded requests. No installation or API key required.
+
 [Quickstart](#quickstart) · [Scheduler lab](#scheduler-lab) · [Architecture](#architecture) · [Batching](#continuous-vs-static-batching) · [API](#stream-a-request) · [Benchmarks](#benchmark-summary) · [Build and test](#build-and-test-on-linux)
 
 ![Live tinyserve console with all eight batch slots occupied, seven requests queued, and 190 of 256 KV blocks in use](docs/dashboard.jpg)
@@ -48,7 +50,7 @@ Compose binds all three services to loopback. The [development keys](gateway/ten
 
 ## Scheduler lab
 
-Open [Scheduler lab](http://127.0.0.1:8000/ui/fairness) after the quickstart. The page starts with a recorded example. Click **Run live** to send the same 120 requests to two isolated C++ engines. One takes requests in arrival order (FIFO). The other rotates between tenants each time a slot opens. Both use eight slots and equal priorities.
+Open the [browser replay](https://ahmedforge.github.io/tinyserve/) and press **Replay**, or open the [local Scheduler lab](http://127.0.0.1:8000/ui/fairness) after the quickstart. The local version adds **Run live** to send the same 120 requests to two isolated C++ engines. One takes requests in arrival order (FIFO). The other rotates between tenants each time a slot opens. Both use eight slots and equal priorities.
 
 ![Scheduler lab comparing first-token waits for Beta and showing the eight decode lanes under fair rotation](docs/scheduler-lab.png)
 
@@ -56,7 +58,9 @@ Open [Scheduler lab](http://127.0.0.1:8000/ui/fairness) after the quickstart. Th
 2. Hover over the plot or focus it and use the arrow keys to compare the same request on both engines. The p95 values update as first tokens arrive.
 3. Switch between **FIFO** and **Fair rotation** in Batch history. Replay the run or drag the playhead to review the same moment in each policy.
 
-The lab measures submission to first observed token on the server. It bypasses gateway admission and leaves the main engine unchanged. Each run requires a valid API key and one comparison can run at a time per server process. For client-side measurements with real HTTP requests and admission limits, see the [noisy neighbor experiment](docs/benchmarks.md#noisy-neighbor-experiment).
+The lab measures submission to first observed token on the server. It bypasses gateway admission and leaves the main engine unchanged. Each live run requires a valid API key and one comparison can run at a time per server process. For client-side measurements with real HTTP requests and admission limits, see the [noisy neighbor experiment](docs/benchmarks.md#noisy-neighbor-experiment).
+
+To build an offline copy of the replay, run `python scripts/build_pages.py` with Python 3.12 and open `build/pages/index.html`. The [Pages workflow](.github/workflows/pages.yml) publishes that file from the shared chart code and [recorded trace](gateway/ui/sample.json).
 
 ## Architecture
 
