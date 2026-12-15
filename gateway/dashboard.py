@@ -3,6 +3,7 @@ import json
 import math
 import random
 from collections import Counter, deque
+from contextlib import aclosing
 from pathlib import Path
 from typing import Literal
 
@@ -12,10 +13,25 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .fairness import comparison_frames
+
 
 class Controls(BaseModel):
     rate: int = Field(ge=1, le=30)
     mode: Literal["continuous", "static"]
+
+
+class ComparisonResponse(StreamingResponse):
+    """Hold the worker slot through response cleanup, including early disconnects."""
+
+    def __init__(self, lock):
+        self.lock = lock
+        super().__init__(comparison_frames(), media_type="application/x-ndjson",
+                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    async def __call__(self, scope, receive, send):
+        async with self.lock, aclosing(self.body_iterator):
+            await super().__call__(scope, receive, send)
 
 
 class Dashboard:
@@ -109,6 +125,21 @@ class Dashboard:
 def mount_dashboard(app):
     assets = Path(__file__).with_name("ui")
     app.mount("/ui/assets", StaticFiles(directory=assets), name="assets")
+
+    comparison = asyncio.Lock()
+
+    @app.get("/ui/fairness")
+    async def fairness():
+        return FileResponse(assets / "fairness.html")
+
+    @app.post("/ui/fairness/run")
+    async def compare(request: Request):
+        gateway = app.state.gateway
+        if not gateway.tenant_for(request.headers):
+            raise HTTPException(401, "Check the API key and try again.")
+        if comparison.locked():
+            raise HTTPException(409, "Another comparison is running. Try again shortly.")
+        return ComparisonResponse(comparison)
 
     @app.get("/ui")
     async def ui():

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tenant fairness · tinyserve</title>
+<link rel="stylesheet" href="/ui/assets/fairness.css">
+<script defer src="/ui/assets/fairness.js"></script>
+</head>
+<body>
+<header><div class="wrap mast">
+  <a href="/ui" class="brand"><svg width="33" height="26" viewBox="0 0 34 26" fill="none" aria-hidden="true"><path d="M0 18H6V7H12V18H18V3H24V18H34" stroke="currentColor" stroke-width="3.5"/></svg>tinyserve</a>
+  <nav><a href="/ui">Console</a><a aria-current="page" href="/ui/fairness">Scheduler lab</a></nav>
+  <details id="access"><summary><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="8" r="4"/><path d="M10 8h9m-2 0v4m-3-4v3"/></svg>API key</summary><label>Local API key<input id="key" type="password" value="local-alpha" autocomplete="off"></label></details>
+</div></header>
+<main class="wrap">
+  <div class="intro"><div><h1>Tenant fairness</h1>
+  <p>Two schedulers, one workload. See how long short requests wait behind long ones.</p></div>
+  <button id="run" class="primary"><span id="runIcon"></span><span id="runText">Run live</span></button></div>
+  <p id="error" role="alert" hidden></p>
+  <section class="instrument" aria-label="Time to first token comparison">
+    <div class="panel-head">
+      <h2>Time to first token</h2>
+      <div class="switch" role="group" aria-label="Inspect tenant">
+        <button id="beta" aria-pressed="true">Beta <span>Quiet</span></button>
+        <button id="alpha" aria-pressed="false">Alpha <span>Busy</span></button>
+      </div>
+    </div>
+    <div class="display">
+      <div class="graph">
+        <canvas id="chart" tabindex="0" aria-label="First token latency by request. Use arrow keys to inspect each request."></canvas>
+        <div id="tip" hidden></div>
+      </div>
+      <aside>
+        <div class="caps">P95 latency</div>
+        <div class="measure fifo"><div><i></i>FIFO</div><strong id="fifo">—</strong><small id="n0"></small></div>
+        <div class="measure fair"><div><i></i>Fair rotation</div><strong id="fair">—</strong><small id="n1"></small></div>
+        <div id="delta">Waiting for tokens</div>
+      </aside>
+    </div>
+    <div class="transport">
+      <button id="play" aria-label="Replay" title="Replay"></button>
+      <span class="time" id="elapsed">00:00.0</span>
+      <input aria-label="Playback position" id="seek" type="range" min="0" max="1" step="1" value="1">
+      <span id="source" class="caps">Recorded run</span>
+      <button id="speed" title="Change playback speed" aria-label="Change playback speed">1×</button>
+    </div>
+  </section>
+  <section class="detail">
+    <div class="line"><h2>Batch history</h2><div class="switch" role="group" aria-label="Inspect scheduler">
+      <button id="fifoView" aria-pressed="false">FIFO</button><button id="fairView" aria-pressed="true">Fair rotation</button>
+    </div></div>
+    <div class="keyline"><span><i></i>Alpha · 112 tokens</span><span><i></i>Beta · 16 tokens</span><span id="count"></span></div>
+    <div class="lanes"><canvas id="history" aria-label="Eight reconstructed decode lanes over elapsed time"></canvas><div id="laneTip" hidden></div></div>
+    <p id="caption"></p>
+  </section>
+  <details class="notes"><summary>How to read this run</summary>
+    <p>Both native engines receive the same 120 equal-priority requests over eight seconds. Alpha opens with eight long requests and sends 80 more in waves. Beta sends a short request every 250 ms. FIFO takes the oldest request. Fair rotation alternates waiting tenants when a slot opens.</p>
+    <p>The upper plot orders requests by arrival within the selected tenant. Latency runs from submission to the first observed token. Each p95 uses only requests that have produced a token so far. The lower strips pack first-to-last token intervals into eight lanes. They illustrate overlap, not permanent hardware assignments.</p>
+    <p>These isolated, real-time C++ simulators bypass gateway quotas and network latency. The recorded example was captured on Windows. Clock resolution and host load affect the results. Neither policy changes the main console.</p>
+  </details>
+  <footer>tinyserve <span>Simulated inference · 8 slots per engine</span></footer>
+</main>
+</body></html>

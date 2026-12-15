@@ -1,4 +1,7 @@
 *{box-sizing:border-box}
+.lab-link{font-size:12px;color:var(--accent);text-decoration:none;border-bottom:1px solid currentColor}
+.lab-link:hover{color:white}
+@media(max-width:410px){header{gap:7px}header svg{display:none}.lab-link{font-size:11px}}
 :root{color-scheme:dark;--bg:#0b0d0c;--panel:#111412;--line:#303531;--muted:#9aa19b;--fg:#ebefea;--accent:#b6f46b;--warn:#ffa468;--lane:clamp(21px,2.93vh,34px);font:13px/1.4 "SFMono-Regular",Consolas,"Liberation Mono",monospace}
 body{background:var(--bg);color:var(--fg);margin:auto;padding:0 clamp(14px,2vw,38px);max-width:1920px}
 header,nav,footer,h2,h3,.row,.switch,.legend,.legend span,label{display:flex;align-items:center}

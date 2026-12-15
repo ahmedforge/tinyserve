@@ -8,6 +8,7 @@ import pytest_asyncio
 from pydantic import BaseModel
 
 from gateway.app import create_app
+from gateway import fairness
 
 
 pytestmark = pytest.mark.asyncio
@@ -85,10 +86,48 @@ async def test_local_dashboard_assets(console):
     assert "text/html" in page.headers["content-type"]
     assert "https://" not in page.text and "http://" not in page.text
     assert 'id="map"' in page.text and 'id="prompt"' in page.text
+    assert 'href="/ui/fairness"' in page.text
     for name in ("console.js", "console.css"):
         path = "/ui/assets/" + name
         assert path in page.text
         assert (await client.get(path)).status_code == 200
+
+
+async def test_scheduler_lab_recording(console):
+    _, client = console
+    page = await client.get("/ui/fairness")
+    assert page.status_code == 200
+    for name in ("fairness.js", "fairness.css"):
+        url = "/ui/assets/" + name
+        assert url in page.text and (await client.get(url)).status_code == 200
+    sample = (await client.get("/ui/assets/sample.json")).json()
+    assert sample["done"]
+    assert len(sample["rows"]) == len(fairness.traffic()) == 120
+    for row, (_, name, _) in zip(sample["rows"], fairness.traffic(), strict=True):
+        assert row["tenant"] == name
+        for i in (0, 1):
+            assert row["at"] <= row["first"][i] <= row["end"][i] <= sample["ms"]
+
+
+async def test_scheduler_lab_isolated_live_engines(console, monkeypatch):
+    app, client = console
+    path = "/ui/fairness/run"
+    assert (await client.post(path)).status_code == 401
+    monkeypatch.setattr(fairness, "traffic", lambda: [(0, "alpha", 2), (.12, "beta", 1)])
+    gateway = app.state.gateway
+    for _ in range(2):
+        response = await client.post(path, headers=AUTH)
+        assert response.status_code == 200
+        assert "local-alpha" not in response.text
+        frames = [json.loads(line) for line in response.text.splitlines()]
+        assert not frames[0]["done"] and frames[-1]["done"]
+        assert frames[-1]["ms"] >= 120
+        assert [row["tenant"] for row in frames[-1]["rows"]] == ["alpha", "beta"]
+        for row in frames[-1]["rows"]:
+            for i in (0, 1):
+                assert row["at"] <= row["first"][i] <= row["end"][i] <= frames[-1]["ms"]
+    assert gateway.engine.stats()["step"] == 0
+    assert not gateway.channels
 
 
 async def test_real_sse_frames_validate_and_disconnect(console):
