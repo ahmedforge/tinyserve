@@ -97,7 +97,7 @@ async def test_scheduler_lab_recording(console):
     _, client = console
     page = await client.get("/ui/fairness")
     assert page.status_code == 200
-    for name in ("fairness.js", "fairness.css"):
+    for name in ("fairness.js", "fairness-live.js", "fairness.css"):
         url = "/ui/assets/" + name
         assert url in page.text and (await client.get(url)).status_code == 200
     sample = (await client.get("/ui/assets/sample.json")).json()

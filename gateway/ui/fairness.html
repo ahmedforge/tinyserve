@@ -4,14 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tenant fairness · tinyserve</title>
+<meta name="description" content="Replay 120 requests on two C++ schedulers. Compare first-token latency for short and long requests under FIFO and fair rotation.">
 <link rel="stylesheet" href="/ui/assets/fairness.css">
 <script defer src="/ui/assets/fairness.js"></script>
+<script defer src="/ui/assets/fairness-live.js"></script>
 </head>
 <body>
 <header><div class="wrap mast">
   <a href="/ui" class="brand"><svg width="33" height="26" viewBox="0 0 34 26" fill="none" aria-hidden="true"><path d="M0 18H6V7H12V18H18V3H24V18H34" stroke="currentColor" stroke-width="3.5"/></svg>tinyserve</a>
+  <!-- local-nav -->
   <nav><a href="/ui">Console</a><a aria-current="page" href="/ui/fairness">Scheduler lab</a></nav>
   <details id="access"><summary><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="8" r="4"/><path d="M10 8h9m-2 0v4m-3-4v3"/></svg>API key</summary><label>Local API key<input id="key" type="password" value="local-alpha" autocomplete="off"></label></details>
+  <!-- /local-nav -->
 </div></header>
 <main class="wrap">
   <div class="intro"><div><h1>Tenant fairness</h1>
